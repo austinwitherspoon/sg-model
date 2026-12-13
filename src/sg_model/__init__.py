@@ -1,0 +1,21 @@
+"""Typed, Pydantic-powered models for Autodesk ShotGrid / Flow Production Tracking (Shotgun).
+
+Define your Shotgun entities as Python classes, then use a :class:`Session` to query and edit them.
+
+Example:
+    >>> from sg_model import SGModel
+    >>> class Shot(SGModel, entity_type="Shot"):
+    ...     code: str
+    >>> Shot(code="SH010").code
+    'SH010'
+"""
+
+from importlib.metadata import version
+
+from sg_model.exceptions import SGModelError
+from sg_model.model import SGModel
+from sg_model.session import Session
+
+__version__ = version("sg-model")
+
+__all__ = ["SGModel", "SGModelError", "Session", "__version__"]

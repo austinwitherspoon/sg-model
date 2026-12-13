@@ -1,0 +1,2 @@
+# Use LF line endings in the repo and in checkouts on every OS (matches the mixed-line-ending pre-commit hook).
+* text=auto eol=lf

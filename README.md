@@ -1,0 +1,133 @@
+# sg-model
+
+**Typed, Pydantic-powered models for Autodesk ShotGrid / Flow Production Tracking (Shotgun).**
+
+`sg-model` does for Shotgun what [SQLModel](https://sqlmodel.tiangolo.com/) does for SQL databases: you define your
+Shotgun entities as plain Python classes with type hints, and get validation, editor autocompletion, and a simple
+ORM-style API for querying and editing data, all built on [Pydantic](https://docs.pydantic.dev/) and the official
+[`shotgun_api3`](https://github.com/shotgunsoftware/python-api) client.
+
+> **Status:** early development. The API below shows the intended design and may change before the first release.
+
+## Why?
+
+The raw `shotgun_api3` API works with untyped dictionaries and string field names:
+
+```python
+shots = sg.find(
+    "Shot",
+    [["project", "is", {"type": "Project", "id": 123}], ["sg_status_list", "is", "ip"]],
+    ["code", "sg_status_list", "sg_cut_in", "sg_cut_out"],
+)
+print(shots[0]["sg_cut_in"])  # Typo in the key? You find out at runtime.
+```
+
+With `sg-model`, the same thing is typed, validated, and autocompletes in your editor:
+
+```python
+shots = session.find(Shot, Shot.project == project, Shot.sg_status_list == "ip")
+print(shots[0].sg_cut_in)  # int | None
+```
+
+## Installation
+
+```bash
+pip install sg-model
+# or
+uv add sg-model
+```
+
+Requires Python 3.10+.
+
+## Quick start
+
+### 1. Define your entities
+
+```python
+from sg_model import SGModel
+
+
+class Project(SGModel, entity_type="Project"):
+    name: str
+
+
+class Shot(SGModel, entity_type="Shot"):
+    code: str
+    description: str | None = None
+    sg_status_list: str | None = None
+    sg_cut_in: int | None = None
+    sg_cut_out: int | None = None
+    project: Project | None = None
+```
+
+Each class maps to a Shotgun entity type, and each annotated attribute maps to a field. Only the fields you declare
+are requested from the server, so queries stay fast.
+
+### 2. Connect
+
+```python
+from sg_model import Session
+
+session = Session(
+    "https://yourstudio.shotgrid.autodesk.com",
+    script_name="my_tool",
+    api_key="...",
+)
+```
+
+### 3. Query, create, update, and delete
+
+```python
+# Find a single entity
+project = session.find_one(Project, Project.name == "Big Buck Bunny")
+
+# Find many, with filters
+shots = session.find(Shot, Shot.project == project, Shot.sg_status_list == "ip")
+
+for shot in shots:
+    print(shot.code, shot.sg_cut_in, shot.sg_cut_out)
+
+# Create
+shot = Shot(code="SH010", project=project, sg_cut_in=1001, sg_cut_out=1050)
+session.create(shot)
+print(shot.id)  # assigned by Shotgun
+
+# Update
+shot.sg_status_list = "fin"
+session.update(shot)
+
+# Delete
+session.delete(shot)
+```
+
+## Documentation
+
+Full documentation, including a tutorial and API reference, lives in the [`docs/`](docs/) folder. It is published
+to GitHub Pages with each release, and on Read the Docs.
+
+## Development
+
+This project uses [uv](https://docs.astral.sh/uv/).
+
+```bash
+uv sync                    # install the package and dev dependencies
+uv run pytest              # run the test suite with coverage
+uv run ruff check .        # lint
+uv run ruff format .       # format
+uv run ty check            # type check
+```
+
+Install the [pre-commit](https://pre-commit.com/) hooks once per clone. They run ruff, ty, and a few other checks on
+every commit, the same as CI:
+
+```bash
+uv tool install pre-commit
+pre-commit install
+```
+
+See [AGENTS.md](AGENTS.md) for coding standards and contribution guidelines. They apply to human and AI contributors
+alike.
+
+## License
+
+Licensed under the [Apache License, Version 2.0](LICENSE).

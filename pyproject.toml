@@ -1,0 +1,121 @@
+[project]
+name = "sg-model"
+# Always 0.0.0 in the repo. The release workflow sets the real version from the vX.Y.Z git tag.
+version = "0.0.0"
+description = "Typed, Pydantic-powered models for Autodesk ShotGrid / Flow Production Tracking (Shotgun)."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [
+    { name = "Austin Witherspoon", email = "46503991+austinwitherspoon@users.noreply.github.com" }
+]
+requires-python = ">=3.10"
+dependencies = [
+    "pydantic>=2.7",
+    "shotgun-api3>=3.5",
+    "typing-extensions>=4.7",
+]
+keywords = ["shotgun", "shotgrid", "flow production tracking", "pydantic", "orm", "vfx", "pipeline"]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Typing :: Typed",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.12,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "fake-sg",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.7",
+    "ty>=1.4",
+]
+docs = [
+    "furo>=2025.12.19",
+    "myst-parser>=4.0.1",
+    "sphinx>=8.1.3",
+]
+
+[tool.uv]
+default-groups = ["dev", "docs"]
+
+[tool.uv.sources]
+fake-sg = { path = "../fake-sg", editable = true }
+
+# --- Ruff ---------------------------------------------------------------------
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = [
+    "E", "W",  # pycodestyle
+    "F",       # pyflakes
+    "I",       # isort
+    "B",       # flake8-bugbear
+    "UP",      # pyupgrade
+    "D",       # pydocstyle
+    "ANN",     # flake8-annotations
+    "SIM",     # flake8-simplify
+    "RUF",     # ruff-specific
+    "PT",      # flake8-pytest-style
+    "T20",     # no print statements
+]
+ignore = [
+    "ANN401",  # Any is fine for **kwargs passed straight through to shotgun_api3 / Pydantic
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+# Tests and docs config still need docstrings on modules, but not on every test function/fixture.
+"tests/**" = ["D102", "D103", "D104", "D107"]
+"docs/conf.py" = ["D100"]
+
+# --- ty -----------------------------------------------------------------------
+
+[tool.ty.environment]
+python-version = "3.10"
+
+[tool.ty.terminal]
+# Warnings fail the check too, so nothing slips through.
+error-on-warning = true
+
+# --- Pytest -------------------------------------------------------------------
+
+[tool.pytest.ini_options]
+# Docstring examples in src/ are run as doctests, so they stay correct.
+testpaths = ["tests", "src"]
+addopts = [
+    "--strict-markers",
+    "--doctest-modules",
+    "--cov=sg_model",
+    "--cov-report=term-missing",
+    "--cov-fail-under=90",
+]
+markers = [
+    "live: tests that talk to a real Shotgun site (needs SG_TEST_URL, SG_TEST_SCRIPT_NAME, SG_TEST_API_KEY)",
+]
+
+[tool.coverage.run]
+branch = true
+source = ["sg_model"]
+
+[tool.coverage.report]
+exclude_also = [
+    "if TYPE_CHECKING:",
+    "@overload",
+    "raise NotImplementedError",
+]

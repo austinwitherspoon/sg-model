@@ -1,0 +1,144 @@
+# Publish a release to PyPI, GitHub Releases, and GitHub Pages (docs) when a vX.Y.Z tag is pushed.
+#
+# The version in pyproject.toml stays at 0.0.0 in the repo; this workflow sets it from the tag before building.
+# Tags created through the GitHub "Draft a new release" page work too: the wheels are attached to that existing release.
+#
+# One-time setup:
+#   - On PyPI, add a trusted publisher for this repository with workflow "release.yml" and environment "pypi".
+#   - On GitHub, create an environment named "pypi" (Settings > Environments). Add required reviewers there if you
+#     want a manual approval step before each upload to PyPI.
+#   - On GitHub, set Settings > Pages > Source to "GitHub Actions". Then, in Settings > Environments > github-pages,
+#     add a deployment tag rule "v*": by default that environment only accepts deploys from the default branch.
+name: Release
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    name: CI
+    uses: $/.github/workflows/ci.yml
+
+  build:
+    name: Build distributions
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Set version from tag
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          if [[ ! "${tag}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Tag '${tag}' is not of the form vX.Y.Z"
+            exit 1
+          fi
+          uv version --frozen "${tag#v}"
+
+      - name: Build sdist and wheel
+        run: uv build
+
+      - name: Check built version matches tag
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          ls dist
+          test -f "dist/sg_model-${version}-py3-none-any.whl"
+          test -f "dist/sg_model-${version}.tar.gz"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  pypi:
+    name: Publish to PyPI
+    needs: [ci, build]
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/sg-model/${{ github.ref_name }}
+    permissions:
+      id-token: write # Trusted publishing: no API token needed.
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  github-release:
+    name: Publish GitHub release
+    needs: [pypi]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - name: Create release, or add files to the one that already exists
+        run: |
+          if gh release view "${TAG}" > /dev/null 2>&1; then
+            echo "Release ${TAG} already exists; uploading distributions to it."
+            gh release upload "${TAG}" dist/* --clobber
+          else
+            gh release create "${TAG}" dist/* --verify-tag --title "${TAG}" --generate-notes
+          fi
+
+  docs:
+    name: Build docs
+    needs: [ci]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Set version from tag
+        run: uv version --frozen "${GITHUB_REF_NAME#v}"
+
+      - name: Build docs (warnings are errors)
+        # --frozen: use uv.lock as-is, even though the version in pyproject.toml no longer matches it.
+        run: |
+          uv sync --frozen
+          uv run --frozen sphinx-build -W --keep-going -b html docs docs/_build/html
+
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: docs/_build/html
+
+  pages:
+    name: Publish docs to GitHub Pages
+    # Only publish docs for a version that actually made it to PyPI.
+    needs: [docs, pypi]
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
