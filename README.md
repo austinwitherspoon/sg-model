@@ -9,7 +9,7 @@ If you find this project useful you may also be interested in these:
 **[fake-sg](https://github.com/austinwitherspoon/fake-sg)**: A better mockgun. Shotgun emulator
 with 100% API compatibility for better unit tests.
 
-**[sg-tools](https://github.com/austinwitherspoon/sg-tools)**: Useful python utilities for shotgun
+**[sg-utils](https://github.com/austinwitherspoon/sg-utils)**: Useful python utilities for shotgun
 code. Async Shotgun client, caching, and more.
 
 # sg-model
@@ -179,7 +179,7 @@ for `release.yml` and the `pypi` environment, GitHub Pages to use Actions with t
 `v*` tags, and allow Actions to write contents and dispatch workflows. Branch protection must allow the release bot
 to push the preparation commit. Copilot CLI requests use the repository owner's Copilot entitlement.
 
-CI, documentation, and release logic are maintained in sg-tools and called from its `main` branch. Changes there take
+CI, documentation, and release logic are maintained in sg-utils and called from its `main` branch. Changes there take
 effect in this repository automatically. PyPI publishing remains in this repository's release workflow because
 trusted publishing does not support reusable workflows.
 

@@ -79,7 +79,7 @@ The hooks:
 - **zizmor:** security checks for GitHub Actions workflows. Pin every action to a full commit hash with a version
   comment (`uses: actions/checkout@<sha> # v7.0.1`), use `persist-credentials: false` on checkouts, and reference
   workflows in this repo with `$/` (not `./`). Dependabot updates the pinned hashes weekly.
-  The shared workflows owned in `sg-tools` intentionally use `@main` so both projects use the latest strategy.
+  The shared workflows owned in `sg-utils` intentionally use `@main` so both projects use the latest strategy.
 - **pre-commit-hooks:** whitespace, end-of-file, LF line endings (also enforced by `.gitattributes`), valid
   YAML/TOML, merge conflict markers, large files, private keys, leftover debugger calls, and test file naming.
 

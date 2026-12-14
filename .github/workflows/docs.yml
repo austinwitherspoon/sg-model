@@ -11,4 +11,4 @@ permissions:
 
 jobs:
   docs:
-    uses: austinwitherspoon/sg-tools/.github/workflows/docs.yml@main # zizmor: ignore[unpinned-uses]
+    uses: austinwitherspoon/sg-utils/.github/workflows/docs.yml@main # zizmor: ignore[unpinned-uses]
