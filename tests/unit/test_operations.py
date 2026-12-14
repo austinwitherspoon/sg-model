@@ -430,3 +430,34 @@ def test_find_resolves_circular_links_before_validators_run(sg: Mock) -> None:
 
     assert len(projects) == 1
     assert projects[0].users[0].projects == [projects[0]]
+
+
+def test_partial_update_does_not_snapshot_unsent_defaults_as_saved(sg: Mock) -> None:
+    class CutShot(SGModel, entity_type="Shot"):
+        """A Shot with an optional cut-in field."""
+
+        code: str
+        sg_cut_in: int | None = None
+
+    shot = CutShot(id=1, code="SH020")
+    sg.update.side_effect = [
+        {"type": "Shot", "id": 1, "code": "SH020"},
+        {"type": "Shot", "id": 1, "sg_cut_in": None},
+    ]
+
+    shot.update(sg)
+    sg.update.assert_called_once_with("Shot", 1, {"code": "SH020"})
+
+    # No fields changed since the partial update, so Shotgun should not be contacted.
+    shot.update(sg)
+    assert sg.update.call_count == 1
+
+    # Explicitly setting an unsent default field to None must still be sent to clear any remote value.
+    shot.sg_cut_in = None
+    shot.update(sg)
+    assert sg.update.call_count == 2
+    assert sg.update.call_args.args == ("Shot", 1, {"sg_cut_in": None})
+
+    # Once confirmed by Shotgun, calling update again sends nothing.
+    shot.update(sg)
+    assert sg.update.call_count == 2

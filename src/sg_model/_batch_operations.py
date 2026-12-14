@@ -90,6 +90,7 @@ def batch(
     apply_shotgun_results_to_models(
         sg,
         list(zip(created_and_updated_models, created_and_updated_results, strict=True)),
+        partial_models=models_with_changes_to_update,
     )
 
     delete_batch_results = batch_results[len(created_and_updated_models) :]

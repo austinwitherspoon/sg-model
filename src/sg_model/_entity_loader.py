@@ -14,7 +14,7 @@ Hydration happens in three steps:
 from __future__ import annotations
 
 import inspect
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from pydantic import AliasChoices
@@ -87,6 +87,8 @@ class EntityLoader:
         """Cache of every entity this loader already knows about, keyed by ``(model_class, entity_id)``."""
         self._raw_field_values_waiting_for_validation: dict[tuple[type[SGModel], int], dict[str, Any]] = {}
         """Raw field values from Shotgun waiting to have their links swapped in and be validated."""
+        self._partial_update_fields_by_key: dict[tuple[type[SGModel], int], set[str]] = {}
+        """Returned field names for partial-update responses, so unsent defaults are not snapshotted as known."""
         self._entity_ids_waiting_to_be_loaded: dict[type[SGModel], set[int]] = {}
         """Shotgun IDs of linked entities that still need to be queried, grouped by model class."""
 
@@ -127,6 +129,8 @@ class EntityLoader:
         model_class: type[ModelType],
         raw_entity_data: Mapping[str, Any],
         existing_model: ModelType | None = None,
+        *,
+        partial_update: bool = False,
     ) -> ModelType:
         """Turn one raw Shotgun dictionary into an unvalidated model and queue its links for loading.
 
@@ -135,6 +139,8 @@ class EntityLoader:
             raw_entity_data: The entity dictionary returned by Shotgun.
             existing_model: An existing model instance to update in place instead of creating a new one. Any fields
                 not present in ``raw_entity_data`` keep their current values on ``existing_model``.
+            partial_update: Whether ``raw_entity_data`` is a partial response (such as from ``sg.update``) that only
+                confirms the returned fields rather than every declared field on the model.
 
         Returns:
             The model instance. Its link fields still hold raw Shotgun dictionaries until
@@ -159,6 +165,8 @@ class EntityLoader:
         entity_cache_key = (model_class, raw_entity_data["id"])
         self._loaded_entities_by_class_and_id[entity_cache_key] = model_instance
         self._raw_field_values_waiting_for_validation[entity_cache_key] = merged_field_values
+        if partial_update:
+            self._partial_update_fields_by_key[entity_cache_key] = set(declared_field_values)
         self._queue_unloaded_links_from_field_values(model_class, merged_field_values)
         return model_instance
 
@@ -256,14 +264,26 @@ class EntityLoader:
         validation_order = self._order_entities_for_validation(resolved_field_values_by_key)
         for entity_cache_key in validation_order:
             model_instance = self._loaded_entities_by_class_and_id[entity_cache_key]
-            # Validate into ``self_instance`` so every other model that links to this object keeps pointing at the
-            # exact same Python instance.
-            _validate_model_in_place(model_instance, resolved_field_values_by_key[entity_cache_key])
+            partial_fields = self._partial_update_fields_by_key.get(entity_cache_key)
+            if partial_fields is not None:
+                # ``validate_python(..., self_instance=...)`` resets PrivateAttrs and marks every validated key as set.
+                # Preserve prior known-saved state and ``model_fields_set`` so unsent defaults stay unknown.
+                previous_saved_data = dict(model_instance._last_saved_shotgun_data)
+                previous_fields_set = set(model_instance.model_fields_set)
+                _validate_model_in_place(model_instance, resolved_field_values_by_key[entity_cache_key])
+                model_instance._last_saved_shotgun_data = previous_saved_data
+                model_instance.__pydantic_fields_set__ = previous_fields_set | partial_fields
+            else:
+                # Validate into ``self_instance`` so every other model that links to this object keeps pointing at the
+                # exact same Python instance.
+                _validate_model_in_place(model_instance, resolved_field_values_by_key[entity_cache_key])
 
         for entity_cache_key in validation_order:
-            self._loaded_entities_by_class_and_id[entity_cache_key]._remember_saved_state()
+            known_fields = self._partial_update_fields_by_key.get(entity_cache_key)
+            self._loaded_entities_by_class_and_id[entity_cache_key]._remember_saved_state(field_names=known_fields)
 
         self._raw_field_values_waiting_for_validation.clear()
+        self._partial_update_fields_by_key.clear()
 
     def _order_entities_for_validation(
         self,
@@ -315,6 +335,8 @@ class EntityLoader:
 def apply_shotgun_results_to_models(
     shotgun_connection: Shotgun,
     models_and_shotgun_results: Sequence[tuple[SGModel, Mapping[str, Any]]],
+    *,
+    partial_models: Collection[SGModel] = (),
 ) -> None:
     """Update models in place with the entity data Shotgun returned after creating or updating them.
 
@@ -324,6 +346,7 @@ def apply_shotgun_results_to_models(
     Args:
         shotgun_connection: The Shotgun connection used to load any new linked entities.
         models_and_shotgun_results: Pairs of ``(model, raw_shotgun_data)`` for each saved entity.
+        partial_models: Models whose Shotgun reply only contains updated fields rather than all declared fields.
     """
     # Retain every newly assigned Shotgun ID up front so that if loading a linked entity or validating the response
     # fails, the already-committed models do not remain with ``id=None`` and risk duplicate creation on retry.
@@ -332,9 +355,15 @@ def apply_shotgun_results_to_models(
             object.__setattr__(model_instance, "id", raw_entity_data["id"])
             model_instance.model_fields_set.add("id")
 
+    partial_model_ids = {id(model) for model in partial_models}
     entity_loader = EntityLoader(shotgun_connection)
     for model_instance, _ in models_and_shotgun_results:
         entity_loader.remember_existing_entity_and_links(model_instance)
     for model_instance, raw_entity_data in models_and_shotgun_results:
-        entity_loader.add_raw_shotgun_entity(type(model_instance), raw_entity_data, existing_model=model_instance)
+        entity_loader.add_raw_shotgun_entity(
+            type(model_instance),
+            raw_entity_data,
+            existing_model=model_instance,
+            partial_update=id(model_instance) in partial_model_ids,
+        )
     entity_loader.load_all_linked_entities_and_validate()

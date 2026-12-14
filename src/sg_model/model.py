@@ -10,7 +10,7 @@ Example:
     'Shot'
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, ClassVar
 
 from pydantic import (
@@ -76,8 +76,8 @@ class SGModel(BaseModel, metaclass=_FilterModelMetaclass):
     id: Mapped[int | None] = mapped_field(default=None)
     """The Shotgun ID of the entity, or ``None`` if it has not been created yet."""
 
-    _last_saved_shotgun_data: dict[str, Any] | None = PrivateAttr(default=None)
-    """Snapshot of the field values as last loaded from or saved to Shotgun, or ``None`` if never synced."""
+    _last_saved_shotgun_data: dict[str, Any] = PrivateAttr(default_factory=dict)
+    """Snapshot of the field values known to match Shotgun (empty if never synced)."""
 
     def __init_subclass__(
         cls,
@@ -282,7 +282,7 @@ class SGModel(BaseModel, metaclass=_FilterModelMetaclass):
             return
 
         updated_entity_data = sg.update(self.__entity_type__, entity_id, fields_to_update)
-        apply_shotgun_results_to_models(sg, [(self, updated_entity_data)])
+        apply_shotgun_results_to_models(sg, [(self, updated_entity_data)], partial_models=(self,))
 
     def delete(self, sg: Shotgun) -> None:
         """Delete (move to trash) this entity in Shotgun.
@@ -390,21 +390,30 @@ class SGModel(BaseModel, metaclass=_FilterModelMetaclass):
         if not self.__update_changed_fields_only__:
             return current_shotgun_values
 
-        if self._last_saved_shotgun_data is None:
-            # This model was constructed in memory with an id rather than loaded from Shotgun, so only send fields
-            # that the caller explicitly passed in or assigned.
-            return {
-                field_name: field_value
-                for field_name, field_value in current_shotgun_values.items()
-                if field_name in self.model_fields_set
-            }
-
         return {
             field_name: field_value
             for field_name, field_value in current_shotgun_values.items()
-            if field_value != self._last_saved_shotgun_data.get(field_name)
+            if self._field_has_unsaved_change(field_name, field_value)
         }
 
-    def _remember_saved_state(self) -> None:
-        """Save a snapshot of the current field values so future :meth:`update` calls can detect what changed."""
-        self._last_saved_shotgun_data = self._convert_all_fields_to_shotgun_data()
+    def _field_has_unsaved_change(self, field_name: str, current_shotgun_value: Any) -> bool:
+        """Return ``True`` if ``field_name`` differs from its known saved state or was explicitly set."""
+        if field_name in self._last_saved_shotgun_data:
+            return bool(current_shotgun_value != self._last_saved_shotgun_data[field_name])
+        return field_name in self.model_fields_set
+
+    def _remember_saved_state(self, field_names: Iterable[str] | None = None) -> None:
+        """Save a snapshot of field values known to match Shotgun so future :meth:`update` calls detect changes.
+
+        Args:
+            field_names: Specific field names whose current values were confirmed by Shotgun (such as the fields
+                returned by a partial ``update()``). If ``None``, every declared field is recorded as known.
+        """
+        all_shotgun_values = self._convert_all_fields_to_shotgun_data()
+        if field_names is None:
+            self._last_saved_shotgun_data = all_shotgun_values
+            return
+
+        for field_name in field_names:
+            if field_name in all_shotgun_values:
+                self._last_saved_shotgun_data[field_name] = all_shotgun_values[field_name]
