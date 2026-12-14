@@ -4,6 +4,7 @@ The ``shotgun_api3.Shotgun`` connection is replaced with a mock so these tests c
 Shotgun and how it handles errors and replies.
 """
 
+from typing import Annotated, Literal
 from unittest.mock import Mock
 
 import pytest
@@ -125,6 +126,34 @@ def test_find_raises_when_tuple_filter_contains_unsaved_model(sg: Mock) -> None:
         Shot.find(sg, [["project", "in", (unsaved_project,)]])
 
     sg.find.assert_not_called()
+
+
+def test_find_handles_literal_and_annotated_string_metadata(sg: Mock) -> None:
+    class StatusShot(SGModel, entity_type="Shot"):
+        """A Shot using Literal and Annotated with string metadata."""
+
+        code: Annotated[str, "not a type name"]
+        sg_status_list: Literal["ip", "fin"] = "ip"
+        project: Annotated[Project | None, "project link metadata"] = None
+
+    sg.find.side_effect = [
+        [
+            {
+                "type": "Shot",
+                "id": 1,
+                "code": "SH010",
+                "sg_status_list": "fin",
+                "project": {"type": "Project", "id": 10, "name": "Demo"},
+            }
+        ],
+        [{"type": "Project", "id": 10, "name": "Demo"}],
+    ]
+
+    shots = StatusShot.find(sg)
+
+    assert len(shots) == 1
+    assert shots[0].sg_status_list == "fin"
+    assert shots[0].project == Project(id=10, name="Demo")
 
 
 def test_delete_raises_when_shotgun_does_not_delete_the_entity(sg: Mock) -> None:

@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import sys
 from functools import cache
-from typing import TYPE_CHECKING, Any, ForwardRef, get_args, get_origin
+from typing import TYPE_CHECKING, Annotated, Any, ForwardRef, Literal, get_args, get_origin
 
 from sg_model.exceptions import SGModelError
 
@@ -96,8 +96,11 @@ def _extract_model_classes_from_type_hint(
         is_sg_model_subclass = isinstance(type_hint, type) and issubclass(type_hint, SGModel)
         return [type_hint] if is_sg_model_subclass else []
 
-    if generic_origin is dict:
+    if generic_origin is dict or generic_origin is Literal:
         return []
+
+    if generic_origin is Annotated:
+        return _extract_model_classes_from_type_hint(get_args(type_hint)[0], type_lookup_namespace)
 
     found_model_classes: list[type[SGModel]] = []
     for nested_type_argument in get_args(type_hint):
