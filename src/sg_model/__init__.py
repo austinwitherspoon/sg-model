@@ -12,7 +12,7 @@ Example:
 
 from importlib.metadata import version
 
-from sg_model._batch import batch
+from sg_model._batch_operations import batch
 from sg_model.exceptions import SGModelError
 from sg_model.model import SGModel
 

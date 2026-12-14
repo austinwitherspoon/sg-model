@@ -1,12 +1,13 @@
-"""Tests for the top-level ``sg_model`` package."""
+"""Tests for the top-level ``sg_model`` package exports and metadata."""
 
 import sg_model
 
 
 def test_public_api_is_exported() -> None:
-    assert set(sg_model.__all__) == {"SGModel", "SGModelError", "batch", "__version__"}
-    for name in sg_model.__all__:
-        assert hasattr(sg_model, name)
+    expected_public_names = {"SGModel", "SGModelError", "batch", "__version__"}
+    assert set(sg_model.__all__) == expected_public_names
+    for exported_name in sg_model.__all__:
+        assert hasattr(sg_model, exported_name)
 
 
 def test_version_is_a_non_empty_string() -> None:

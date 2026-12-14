@@ -1,4 +1,4 @@
-"""Unit tests for :class:`sg_model.SGModel`."""
+"""Unit tests for :class:`sg_model.SGModel` definition, validation, equality, and serialization."""
 
 import json
 from datetime import date
@@ -20,14 +20,14 @@ class Shot(SGModel, entity_type="Shot"):
 
 def test_entity_type_comes_from_class_argument() -> None:
     class MyCustomThing(SGModel, entity_type="CustomEntity01"):
-        """A model whose class name differs from its entity type."""
+        """A model whose Python class name differs from its Shotgun entity type."""
 
     assert MyCustomThing.__entity_type__ == "CustomEntity01"
 
 
 def test_entity_type_defaults_to_class_name() -> None:
     class Asset(SGModel):
-        """A model without an explicit entity type."""
+        """A model without an explicit entity_type class argument."""
 
     assert Asset.__entity_type__ == "Asset"
 
@@ -42,14 +42,15 @@ def test_subclass_inherits_parent_entity_type() -> None:
 
 
 def test_subclass_can_override_parent_entity_type() -> None:
-    class Other(Shot, entity_type="Sequence"):
-        """A subclass that maps to a different entity type."""
+    class OtherEntity(Shot, entity_type="Sequence"):
+        """A subclass that maps to a different Shotgun entity type."""
 
-    assert Other.__entity_type__ == "Sequence"
+    assert OtherEntity.__entity_type__ == "Sequence"
 
 
 def test_id_defaults_to_none() -> None:
-    assert Shot(code="SH010").id is None
+    new_shot = Shot(code="SH010")
+    assert new_shot.id is None
 
 
 def test_fields_are_validated_on_init() -> None:
@@ -64,7 +65,8 @@ def test_fields_are_validated_on_assignment() -> None:
 
 
 def test_unknown_fields_from_shotgun_are_ignored() -> None:
-    shot = Shot.model_validate({"type": "Shot", "id": 5, "code": "SH010", "sg_cut_out": 1050})
+    raw_shot_data = {"type": "Shot", "id": 5, "code": "SH010", "sg_cut_out": 1050}
+    shot = Shot.model_validate(raw_shot_data)
     assert shot.id == 5
     assert shot.code == "SH010"
     assert not hasattr(shot, "sg_cut_out")
@@ -76,131 +78,135 @@ def test_update_changed_fields_only_defaults_to_true() -> None:
 
 def test_update_changed_fields_only_comes_from_class_argument() -> None:
     class ShotUpdatingAllFields(SGModel, entity_type="Shot", update_changed_fields_only=False):
-        """A model that sends every field on update."""
+        """A model configured to send every field on update."""
 
     assert ShotUpdatingAllFields.__update_changed_fields_only__ is False
 
 
 def test_subclass_inherits_parent_update_changed_fields_only() -> None:
     class ShotUpdatingAllFields(SGModel, entity_type="Shot", update_changed_fields_only=False):
-        """A model that sends every field on update."""
+        """A model configured to send every field on update."""
 
     class ExtendedShot(ShotUpdatingAllFields):
-        """A subclass that doesn't set ``update_changed_fields_only`` itself."""
+        """A subclass that does not set ``update_changed_fields_only`` itself."""
 
     assert ExtendedShot.__update_changed_fields_only__ is False
 
 
 class Project(SGModel):
-    """A project with cyclic user links."""
+    """A project with circular user links."""
 
     name: str
     users: list["HumanUser"] = Field(default_factory=list)
 
 
 class HumanUser(SGModel):
-    """A user linked back to projects."""
+    """A user that links back to its projects."""
 
     name: str
     projects: list[Project] = Field(default_factory=list)
 
 
-def linked_project(user_name: str = "Alice") -> Project:
-    """Build a separate cyclic graph for each comparison."""
+def build_project_with_circular_user_link(user_name: str = "Alice") -> Project:
+    """Create a fresh Project and HumanUser that link back to each other."""
     project = Project(id=1, name="Big Buck Bunny")
     user = HumanUser(id=2, name=user_name, projects=[project])
     project.users.append(user)
     return project
 
 
-def test_equality_compares_cyclic_links_by_entity_identity_only() -> None:
-    first = linked_project()
-    second = linked_project("Bob")
+def test_equality_compares_circular_links_by_entity_identity_only() -> None:
+    first_project = build_project_with_circular_user_link("Alice")
+    second_project = build_project_with_circular_user_link("Bob")
 
-    assert first == linked_project()
-    assert first == second
-    assert first.users[0] != second.users[0]
-    second.name = "Changed project"
-    assert first != second
+    assert first_project == build_project_with_circular_user_link("Alice")
+    assert first_project == second_project
+    assert first_project.users[0] != second_project.users[0]
+
+    second_project.name = "Changed project"
+    assert first_project != second_project
 
 
-@pytest.mark.parametrize("user_id", [3, None])
-def test_equality_detects_different_link_ids(user_id: int | None) -> None:
-    first = linked_project()
-    second = linked_project()
-    second.users[0].id = user_id
+@pytest.mark.parametrize("different_user_id", [3, None])
+def test_equality_detects_different_link_ids(different_user_id: int | None) -> None:
+    first_project = build_project_with_circular_user_link()
+    second_project = build_project_with_circular_user_link()
+    second_project.users[0].id = different_user_id
 
-    assert first != second
+    assert first_project != second_project
 
 
 def test_equality_compares_link_list_length_and_order() -> None:
-    first = linked_project()
-    second = linked_project()
-    second.users.append(HumanUser(id=3, name="Bob"))
+    first_project = build_project_with_circular_user_link()
+    second_project = build_project_with_circular_user_link()
+    second_project.users.append(HumanUser(id=3, name="Bob"))
 
-    assert first != second
-    first.users.append(HumanUser(id=3, name="Other display name"))
-    assert first == second
-    second.users.reverse()
-    assert first != second
+    assert first_project != second_project
+
+    first_project.users.append(HumanUser(id=3, name="Other display name"))
+    assert first_project == second_project
+
+    second_project.users.reverse()
+    assert first_project != second_project
 
 
 def test_equality_ignores_saved_state_but_compares_own_values_and_model_type() -> None:
-    first = Shot(id=1, code="SH010")
-    second = Shot(id=1, code="SH010")
-    first._remember_saved_state()
+    first_shot = Shot(id=1, code="SH010")
+    second_shot = Shot(id=1, code="SH010")
+    first_shot._remember_saved_state()
 
-    assert first == second
-    assert first != first.model_dump()
-    assert first != Shot(id=2, code="SH010")
-    assert first != Shot(id=1, code="SH020")
+    assert first_shot == second_shot
+    assert first_shot != first_shot.model_dump()
+    assert first_shot != Shot(id=2, code="SH010")
+    assert first_shot != Shot(id=1, code="SH020")
 
     class Asset(SGModel):
-        """An entity with the same fields but a different type."""
+        """A different entity model with the exact same field names."""
 
         code: str
         sg_cut_in: int | None = None
 
-    assert first != Asset(id=1, code="SH010")
+    assert first_shot != Asset(id=1, code="SH010")
 
 
 def test_equality_compares_links_in_nested_containers_by_shotgun_type_and_id() -> None:
     class Version(SGModel):
-        """A model with nested, dynamically typed links."""
+        """A model holding links nested inside plain dicts, lists, and tuples."""
 
         data: dict[str, Any]
 
     class ExtendedShot(Shot):
-        """Another model of the same Shotgun entity."""
+        """Another Python model class representing the same Shotgun entity type."""
 
         description: str | None = None
 
     class Asset(SGModel):
-        """A different entity with an overlapping id."""
+        """A different Shotgun entity type with the same numeric ID."""
 
         code: str
 
-    first = Version(data={"links": [({"entity": Shot(id=1, code="SH010")},)]})
-    same = Version(data={"links": [({"entity": ExtendedShot(id=1, code="Changed")},)]})
-    different = Version(data={"links": [({"entity": Asset(id=1, code="SH010")},)]})
+    original_version = Version(data={"links": [({"entity": Shot(id=1, code="SH010")},)]})
+    same_link_version = Version(data={"links": [({"entity": ExtendedShot(id=1, code="Changed")},)]})
+    different_link_version = Version(data={"links": [({"entity": Asset(id=1, code="SH010")},)]})
 
-    assert first == same
-    assert first != different
-    same.data["other"] = "Changed own value"
-    assert first != same
+    assert original_version == same_link_version
+    assert original_version != different_link_version
+
+    same_link_version.data["other"] = "Changed own value"
+    assert original_version != same_link_version
 
 
-def test_model_dump_serializes_cyclic_links_without_mutating_models() -> None:
-    project = linked_project()
-    expected = {
+def test_model_dump_serializes_circular_links_without_mutating_models() -> None:
+    project = build_project_with_circular_user_link()
+    expected_dump = {
         "id": 1,
         "name": "Big Buck Bunny",
         "users": [{"type": "HumanUser", "id": 2, "name": "Alice"}],
     }
 
-    assert project.model_dump() == expected
-    assert project.model_dump(mode="json") == expected
-    assert json.loads(project.model_dump_json()) == expected
+    assert project.model_dump() == expected_dump
+    assert project.model_dump(mode="json") == expected_dump
+    assert json.loads(project.model_dump_json()) == expected_dump
     assert project.users[0].projects[0] is project
     assert project.users[0].model_dump()["projects"] == [
         {"type": "Project", "id": 1, "name": "Big Buck Bunny"},
@@ -215,7 +221,7 @@ def test_model_dump_serializes_direct_self_links() -> None:
         parent: "Task | None" = None
 
     task = Task(id=1, content="Animation")
-    # Hydration constructs links before validation; assignment validation rejects a direct self-link.
+    # Hydration attaches links before validation; normal attribute assignment rejects a direct self-link.
     task.__dict__["parent"] = task
 
     assert task.model_dump() == {
@@ -226,7 +232,7 @@ def test_model_dump_serializes_direct_self_links() -> None:
 
 
 @pytest.mark.parametrize(
-    ("fields", "expected_name"),
+    ("display_field_values", "expected_name_entry"),
     [
         ({"name": "Display", "code": "SH010", "content": "Animation"}, {"name": "Display"}),
         ({"name": None, "code": "SH010", "content": "Animation"}, {"name": "SH010"}),
@@ -236,54 +242,60 @@ def test_model_dump_serializes_direct_self_links() -> None:
     ],
 )
 def test_model_dump_uses_first_available_link_name(
-    fields: dict[str, str | None], expected_name: dict[str, str]
+    display_field_values: dict[str, str | None],
+    expected_name_entry: dict[str, str],
 ) -> None:
     class Task(SGModel):
-        """An entity exposing several possible display fields."""
+        """An entity with all three supported display name fields."""
 
         name: str | None = None
         code: str | None = None
         content: str | None = None
 
     class Version(SGModel):
-        """A model with a task link."""
+        """A model with a link to a Task."""
 
         entity: Task
 
-    version = Version(entity=Task(id=2, **fields))
+    version = Version(entity=Task(id=2, **display_field_values))
 
-    assert version.model_dump()["entity"] == {"type": "Task", "id": 2, **expected_name}
+    assert version.model_dump()["entity"] == {"type": "Task", "id": 2, **expected_name_entry}
 
 
-def test_model_dump_removes_models_from_nested_containers_and_allows_unsaved_links() -> None:
+def test_model_dump_replaces_models_in_nested_containers_and_allows_unsaved_links() -> None:
     class Version(SGModel):
-        """A model containing dynamic links and a raw Shotgun link."""
+        """A model containing nested models and a raw Shotgun link dictionary."""
 
         data: dict[str, Any]
 
-    raw_link = {"type": "Shot", "id": 9, "name": "Raw"}
-    version = Version(data={"links": [Shot(code="SH010"), ({"project": linked_project()},)], "raw": raw_link})
+    raw_shotgun_link = {"type": "Shot", "id": 9, "name": "Raw"}
+    version = Version(
+        data={
+            "links": [Shot(code="SH010"), ({"project": build_project_with_circular_user_link()},)],
+            "raw": raw_shotgun_link,
+        }
+    )
     expected_data = {
         "links": [
             {"type": "Shot", "id": None, "name": "SH010"},
             ({"project": {"type": "Project", "id": 1, "name": "Big Buck Bunny"}},),
         ],
-        "raw": raw_link,
+        "raw": raw_shotgun_link,
     }
 
     assert version.model_dump() == {"id": None, "data": expected_data}
-    dumped_json = json.loads(version.model_dump_json())
-    assert dumped_json["data"]["links"][1] == [{"project": {"type": "Project", "id": 1, "name": "Big Buck Bunny"}}]
+    parsed_json = json.loads(version.model_dump_json())
+    assert parsed_json["data"]["links"][1] == [{"project": {"type": "Project", "id": 1, "name": "Big Buck Bunny"}}]
 
 
 def test_model_dump_omits_name_when_link_has_no_display_fields() -> None:
     class HumanUser(SGModel):
-        """A user without any supported display field."""
+        """A user model with no name, code, or content field."""
 
         login: str
 
     class Project(SGModel):
-        """A project linking to that user."""
+        """A project linking to that user model."""
 
         users: list[HumanUser]
 
@@ -294,20 +306,20 @@ def test_model_dump_omits_name_when_link_has_no_display_fields() -> None:
 
 def test_nested_pydantic_models_do_not_leak_or_deep_compare_entity_links() -> None:
     class Details(BaseModel):
-        """Ordinary Pydantic data containing a link."""
+        """An ordinary Pydantic model containing a linked SGModel."""
 
         entity: Project
 
     class Version(SGModel):
-        """An entity containing a non-entity model."""
+        """An entity containing a regular Pydantic model."""
 
         details: Details
 
-    first = Version(details=Details(entity=linked_project()))
-    second = Version(details=Details(entity=linked_project("Bob")))
+    first_version = Version(details=Details(entity=build_project_with_circular_user_link("Alice")))
+    second_version = Version(details=Details(entity=build_project_with_circular_user_link("Bob")))
 
-    assert first == second
-    assert first.model_dump() == {
+    assert first_version == second_version
+    assert first_version.model_dump() == {
         "id": None,
         "details": {"entity": {"type": "Project", "id": 1, "name": "Big Buck Bunny"}},
     }
@@ -315,7 +327,7 @@ def test_nested_pydantic_models_do_not_leak_or_deep_compare_entity_links() -> No
 
 def test_model_dump_preserves_pydantic_options_and_field_serializers() -> None:
     class Version(SGModel):
-        """A model with ordinary Pydantic serialization customization."""
+        """A model with standard Pydantic serialization options."""
 
         code: str = Field(serialization_alias="label")
         project: Project
@@ -323,11 +335,11 @@ def test_model_dump_preserves_pydantic_options_and_field_serializers() -> None:
         description: str | None = None
 
         @field_serializer("code")
-        def serialize_code(self, value: str) -> str:
-            """Serialize the code with a studio prefix."""
-            return f"studio:{value}"
+        def serialize_code(self, code_value: str) -> str:
+            """Prefix the version code with a studio label."""
+            return f"studio:{code_value}"
 
-    version = Version(code="v001", project=linked_project(), created=date(2026, 1, 2))
+    version = Version(code="v001", project=build_project_with_circular_user_link(), created=date(2026, 1, 2))
 
     assert version.model_dump(by_alias=True, exclude_none=True, mode="json") == {
         "label": "studio:v001",
@@ -348,39 +360,46 @@ def test_model_dump_preserves_pydantic_options_and_field_serializers() -> None:
 
 def test_extra_fields_compare_and_serialize_links_without_changing_originals() -> None:
     class Details(BaseModel):
-        """Ordinary Pydantic data allowing extra entity links."""
+        """An ordinary Pydantic model that allows extra fields."""
 
         model_config = ConfigDict(extra="allow")
 
     class Version(SGModel):
-        """An entity allowing extra field values."""
+        """An entity model that allows extra fields."""
 
         model_config = ConfigDict(extra="allow")
 
-    project = linked_project()
-    first = Version(entity=project, details=Details(entity=project))
-    second = Version(entity=linked_project("Bob"), details=Details(entity=linked_project("Bob")))
-    link = {"type": "Project", "id": 1, "name": "Big Buck Bunny"}
+    project = build_project_with_circular_user_link("Alice")
+    first_version = Version(entity=project, details=Details(entity=project))
+    second_version = Version(
+        entity=build_project_with_circular_user_link("Bob"),
+        details=Details(entity=build_project_with_circular_user_link("Bob")),
+    )
+    expected_project_link = {"type": "Project", "id": 1, "name": "Big Buck Bunny"}
 
-    assert first == second
-    assert first.model_dump() == {"id": None, "entity": link, "details": {"entity": link}}
-    assert first.model_extra is not None
-    assert first.model_extra["entity"] is project
-    assert second.model_extra is not None
-    second.model_extra["description"] = "Changed extra field"
-    assert first != second
+    assert first_version == second_version
+    assert first_version.model_dump() == {
+        "id": None,
+        "entity": expected_project_link,
+        "details": {"entity": expected_project_link},
+    }
+    assert first_version.model_extra is not None
+    assert first_version.model_extra["entity"] is project
+    assert second_version.model_extra is not None
+    second_version.model_extra["description"] = "Changed extra field"
+    assert first_version != second_version
 
 
 def test_serialization_errors_do_not_leave_later_dumps_in_link_mode() -> None:
     class Version(SGModel):
-        """An entity whose field serializer raises."""
+        """An entity whose custom field serializer raises an error."""
 
         code: str
 
         @field_serializer("code")
-        def serialize_code(self, value: str) -> str:
-            """Reject a code at serialization time."""
-            raise ValueError(f"Cannot serialize {value}")
+        def serialize_code(self, code_value: str) -> str:
+            """Always fail during serialization."""
+            raise ValueError(f"Cannot serialize {code_value}")
 
     with pytest.raises(PydanticSerializationError, match="Cannot serialize v001"):
         Version(code="v001").model_dump()

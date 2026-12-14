@@ -10,11 +10,8 @@ Example:
     'Shot'
 """
 
-import sys
-from collections.abc import Mapping, Sequence
-from contextvars import ContextVar
-from functools import cache
-from typing import Any, ClassVar, ForwardRef, cast, get_args, get_origin
+from collections.abc import Sequence
+from typing import Any, ClassVar
 
 from pydantic import (
     BaseModel,
@@ -22,38 +19,38 @@ from pydantic import (
     PrivateAttr,
     SerializationInfo,
     SerializerFunctionWrapHandler,
-    TypeAdapter,
     model_serializer,
 )
 from shotgun_api3.shotgun import Shotgun
 from typing_extensions import Self
 
-from sg_model._loader import EntityLoader, update_entities_from_shotgun
+from sg_model._entity_loader import EntityLoader, apply_shotgun_results_to_models
+from sg_model._model_comparison import build_comparison_values_for_model
+from sg_model._model_serialization import serialize_entity_with_shallow_links
+from sg_model._shotgun_links import convert_to_shotgun_value, find_linked_model_classes_by_field
 from sg_model.exceptions import SGModelError
-
-_serializing_entity: ContextVar[bool] = ContextVar("sg_model_serializing_entity", default=False)
-_link_serializer = TypeAdapter(dict[str, Any]).serializer
-_SerializationMask = set[int] | set[str] | Mapping[int, Any] | Mapping[str, Any] | None
 
 
 class SGModel(BaseModel):
     """Base class for all Shotgun entity models.
 
-    Subclass it once per entity type, and declare the fields you want to work with as annotated attributes. Pass the
-    Shotgun entity type as the ``entity_type`` class argument. If you leave it out, a subclass of another model keeps
-    its parent's entity type, and a direct subclass of ``SGModel`` uses its class name, so ``class Shot(SGModel)``
-    maps to the ``Shot`` entity.
+    Create one subclass per Shotgun entity type, and list the fields you want to work with as typed attributes. Pass
+    the Shotgun entity type name with ``entity_type="..."``. If you leave ``entity_type`` out, a subclass of another
+    model keeps its parent's entity type, and a direct subclass of ``SGModel`` uses its class name (so
+    ``class Shot(SGModel)`` maps to the ``"Shot"`` entity).
 
-    A field whose type is another model (or a union or list of models) is an entity link. When you load an entity,
-    the entities it links to are loaded as models too.
+    A field whose type is another model (or a union or list of models) is an entity link. When you load an entity
+    from Shotgun, every linked entity is automatically loaded as its model too.
 
-    Equality compares this model's own values, but linked entities only by Shotgun type and id. Model dumps
-    replace linked entities with ``type``, ``id``, and an optional ``name`` instead of following their links.
+    Comparing two models with ``==`` checks all of their own field values, while comparing linked entities only by
+    their Shotgun entity type and ``id``. Converting a model to a dictionary with ``model_dump()`` replaces linked
+    entities with short link dictionaries (``type``, ``id``, and an optional ``name``) instead of dumping all of the
+    linked entities' fields.
 
-    Every model has an ``id``, which is ``None`` until the entity exists in Shotgun.
+    Every model has an ``id`` field, which starts as ``None`` until the entity exists in Shotgun.
 
-    By default, :meth:`update` only sends the fields that changed since the entity was loaded or last saved. Pass
-    ``update_changed_fields_only=False`` as a class argument to always send every field instead.
+    By default, :meth:`update` only sends fields that changed since the entity was loaded or last saved. Pass
+    ``update_changed_fields_only=False`` in the class header if you want :meth:`update` to always send every field.
 
     Example:
         >>> class Version(SGModel, entity_type="Version"):
@@ -78,7 +75,7 @@ class SGModel(BaseModel):
     """The Shotgun ID of the entity, or ``None`` if it has not been created yet."""
 
     _last_saved_shotgun_data: dict[str, Any] | None = PrivateAttr(default=None)
-    """The fields as they were last loaded from or saved to Shotgun, or ``None`` if they never were."""
+    """Snapshot of the field values as last loaded from or saved to Shotgun, or ``None`` if never synced."""
 
     def __init_subclass__(
         cls,
@@ -86,30 +83,33 @@ class SGModel(BaseModel):
         update_changed_fields_only: bool | None = None,
         **kwargs: Any,
     ) -> None:
-        """Record which Shotgun entity type a subclass maps to, and how it is updated.
+        """Record which Shotgun entity type a subclass maps to and whether updates send only changed fields.
 
         Args:
-            entity_type: The Shotgun entity type, e.g. ``"Shot"``. Defaults to the parent model's entity type, or
-                the class name for direct subclasses of ``SGModel``.
-            update_changed_fields_only: Whether :meth:`update` sends only the fields that changed. Defaults to the
-                parent model's setting, which is ``True`` unless changed.
-            **kwargs: Passed through to Pydantic.
+            entity_type: The Shotgun entity type name, such as ``"Shot"``. If omitted, inherits the parent model's
+                entity type, or falls back to the class name for direct subclasses of ``SGModel``.
+            update_changed_fields_only: Whether :meth:`update` sends only fields that changed. If omitted, inherits
+                the parent model's setting (which defaults to ``True``).
+            **kwargs: Additional keyword arguments passed through to Pydantic.
         """
         super().__init_subclass__(**kwargs)
+        # Priority order: explicit class argument -> inherited from parent model -> Python class name.
         cls.__entity_type__ = entity_type or cls.__entity_type__ or cls.__name__
         if update_changed_fields_only is not None:
             cls.__update_changed_fields_only__ = update_changed_fields_only
 
     def __eq__(self, other: object) -> bool:
-        """Compare this entity's values, comparing linked entities only by Shotgun type and id.
+        """Compare this model's own field values, comparing linked entities only by Shotgun entity type and ``id``.
 
-        Saved-state tracking does not affect equality. Models of different Python classes are not equal.
+        Whether a model has been saved or loaded from Shotgun does not affect equality. Models of different Python
+        classes are never equal when compared directly.
 
         Args:
-            other: The value to compare with this model.
+            other: The object to compare against this model.
 
         Returns:
-            Whether both models have the same own values and link identities.
+            ``True`` if both models have the same Python class, the same own field values, and the same link
+            identities; ``False`` otherwise.
 
         Example:
             >>> class Shot(SGModel):
@@ -121,38 +121,16 @@ class SGModel(BaseModel):
             return NotImplemented
         if type(self) is not type(other):
             return False
-        return self._comparison_values() == other._comparison_values()
-
-    def _comparison_values(self) -> dict[str, Any]:
-        """Return declared and extra field values with entity links reduced to their identity."""
-        values = {field_name: getattr(self, field_name) for field_name in type(self).model_fields}
-        values.update(self.__pydantic_extra__ or {})
-        return {field_name: _value_for_comparison(value) for field_name, value in values.items()}
+        return build_comparison_values_for_model(self) == build_comparison_values_for_model(other)
 
     @model_serializer(mode="wrap")
-    def _serialize_entity(self, handler: SerializerFunctionWrapHandler, info: SerializationInfo) -> dict[str, Any]:
-        """Serialize this entity normally at the root, or as a shallow link inside another entity."""
-        if _serializing_entity.get():
-            link: dict[str, Any] = {"type": self.__entity_type__, "id": self.id}
-            for field_name in ("name", "code", "content"):
-                name = getattr(self, field_name, None)
-                if name is not None:
-                    link["name"] = name
-                    break
-            # Both APIs accept the same masks, but the core serializer separates int and str key types.
-            return _link_serializer.to_python(
-                link,
-                mode=info.mode,
-                include=cast(_SerializationMask, info.include),
-                exclude=cast(_SerializationMask, info.exclude),
-            )
-
-        token = _serializing_entity.set(True)
-        try:
-            # Copy link objects so Pydantic does not reject self-links before their serializers run.
-            return handler(_copy_model_with_entity_links(self))
-        finally:
-            _serializing_entity.reset(token)
+    def _serialize_model_with_shallow_links(
+        self,
+        default_serializer: SerializerFunctionWrapHandler,
+        serialization_info: SerializationInfo,
+    ) -> dict[str, Any]:
+        """Serialize this model normally at the top level, or as a short link dictionary inside another model."""
+        return serialize_entity_with_shallow_links(self, default_serializer, serialization_info)
 
     @classmethod
     def find(
@@ -162,44 +140,48 @@ class SGModel(BaseModel):
         order: Sequence[dict[str, str]] | None = None,
         limit: int = 0,
     ) -> list[Self]:
-        """Find every entity of this model's type that matches the filters.
+        """Find every entity of this model's type that matches the given Shotgun filters.
 
-        Only the fields declared on the model are requested. Linked entities are loaded as their models too, along
-        with the entities they link to, and so on. Each linked entity is loaded once and shared, so two shots in the
-        same project point at the same ``Project`` object.
+        Only the fields declared on the model are requested from Shotgun. Linked entities are automatically loaded
+        as their models too, along with any entities they link to, and so on. Each linked entity is loaded once and
+        shared, so two shots in the same project point to the exact same ``Project`` object.
 
         Args:
-            sg: The Shotgun connection to use.
-            filters: Shotgun filters, e.g. ``[["code", "is", "SH010"]]``. Models can be used as filter values, e.g.
-                ``[["project", "is", project]]``. Leave out to find every entity.
-            order: How to sort the results, e.g. ``[{"field_name": "code", "direction": "asc"}]``.
-            limit: The most entities to return. ``0`` means no limit.
+            sg: The Shotgun connection to query.
+            filters: Shotgun filters, such as ``[["code", "is", "SH010"]]``. You can pass models directly as filter
+                values, such as ``[["project", "is", project]]``. Omit to find every entity of this type.
+            order: How to sort the results, such as ``[{"field_name": "code", "direction": "asc"}]``.
+            limit: Maximum number of entities to return. ``0`` means no limit.
 
         Returns:
-            The matching entities.
+            The matching entities as validated model instances.
 
         Raises:
-            SGModelError: If a linked entity can't be loaded.
-            pydantic.ValidationError: If the data from Shotgun doesn't match the model's field types.
+            SGModelError: If a linked entity cannot be loaded from Shotgun.
+            pydantic.ValidationError: If the data from Shotgun does not match the model's field types.
 
         Example:
             >>> shots = Shot.find(sg, [["project", "is", project], ["sg_status_list", "is", "ip"]])  # doctest: +SKIP
             >>> [shot.code for shot in shots]  # doctest: +SKIP
             ['SH010', 'SH020']
         """
-        # shotgun_api3 types ``order`` as a TypedDict, which plain dicts don't satisfy.
-        shotgun_order: list[Any] | None = list(order) if order else None
-        found_entities = sg.find(
+        # shotgun_api3 types ``order`` as a TypedDict list, which plain dict lists do not satisfy for type checkers.
+        shotgun_sort_order: list[Any] | None = list(order) if order else None
+        shotgun_filters = convert_to_shotgun_value(list(filters))
+        raw_entities_from_shotgun = sg.find(
             cls.__entity_type__,
-            _to_shotgun_value(list(filters)),
-            cls._shotgun_field_names(),
-            order=shotgun_order,
+            shotgun_filters,
+            cls._get_shotgun_field_names(),
+            order=shotgun_sort_order,
             limit=limit,
         )
-        loader = EntityLoader(sg)
-        entities = [loader.add_shotgun_data(cls, shotgun_data) for shotgun_data in found_entities]
-        loader.load_linked_entities()
-        return entities
+
+        entity_loader = EntityLoader(sg)
+        loaded_models = [
+            entity_loader.add_raw_shotgun_entity(cls, raw_entity_data) for raw_entity_data in raw_entities_from_shotgun
+        ]
+        entity_loader.load_all_linked_entities_and_validate()
+        return loaded_models
 
     @classmethod
     def find_one(
@@ -208,41 +190,41 @@ class SGModel(BaseModel):
         filters: Sequence[list[Any] | dict[str, Any]] = (),
         order: Sequence[dict[str, str]] | None = None,
     ) -> Self | None:
-        """Find the first entity of this model's type that matches the filters.
+        """Find the first entity of this model's type that matches the given Shotgun filters.
 
-        Works just like :meth:`find`, but returns a single entity.
+        Works just like :meth:`find`, but returns a single model instead of a list.
 
         Args:
-            sg: The Shotgun connection to use.
-            filters: Shotgun filters, e.g. ``[["code", "is", "SH010"]]``.
+            sg: The Shotgun connection to query.
+            filters: Shotgun filters, such as ``[["code", "is", "SH010"]]``.
             order: How to sort the results before picking the first one.
 
         Returns:
             The first matching entity, or ``None`` if nothing matches.
 
         Raises:
-            SGModelError: If a linked entity can't be loaded.
-            pydantic.ValidationError: If the data from Shotgun doesn't match the model's field types.
+            SGModelError: If a linked entity cannot be loaded from Shotgun.
+            pydantic.ValidationError: If the data from Shotgun does not match the model's field types.
 
         Example:
             >>> shot = Shot.find_one(sg, [["code", "is", "SH010"]])  # doctest: +SKIP
             >>> shot.project.name  # doctest: +SKIP
             'Big Buck Bunny'
         """
-        entities = cls.find(sg, filters, order=order, limit=1)
-        return entities[0] if entities else None
+        matching_entities = cls.find(sg, filters, order=order, limit=1)
+        return matching_entities[0] if matching_entities else None
 
     def create(self, sg: Shotgun) -> None:
         """Create this entity in Shotgun.
 
-        Every field with a value is sent. Afterwards, the model holds the new entity's ``id`` and any values Shotgun
-        filled in, such as a default ``sg_status_list``.
+        Every field that is not ``None`` is sent to Shotgun. Afterwards, this model is updated in place with the new
+        ``id`` and any default values Shotgun filled in automatically (such as ``sg_status_list`` or ``created_by``).
 
         Args:
             sg: The Shotgun connection to use.
 
         Raises:
-            SGModelError: If the entity already has an id, or links to an entity that hasn't been created yet.
+            SGModelError: If this entity already has an ``id``, or links to another model that has not been created yet.
 
         Example:
             >>> shot = Shot(code="SH010", project=project)  # doctest: +SKIP
@@ -250,76 +232,83 @@ class SGModel(BaseModel):
             >>> shot.id  # doctest: +SKIP
             1234
         """
-        shotgun_data = sg.create(self.__entity_type__, self._data_for_create(), self._shotgun_field_names())
-        update_entities_from_shotgun(sg, [(self, shotgun_data)])
+        created_entity_data = sg.create(
+            self.__entity_type__,
+            self._build_data_for_create(),
+            self._get_shotgun_field_names(),
+        )
+        apply_shotgun_results_to_models(sg, [(self, created_entity_data)])
 
     def update(self, sg: Shotgun) -> None:
-        """Save changes to this entity to Shotgun.
+        """Save changes on this entity to Shotgun.
 
-        Only the fields that changed since the entity was loaded or last saved are sent, unless the model was
-        defined with ``update_changed_fields_only=False``. If nothing changed, Shotgun isn't contacted at all.
+        Only the fields that changed since the entity was loaded or last saved are sent, unless this model was
+        defined with ``update_changed_fields_only=False``. If nothing changed, Shotgun is not contacted at all.
 
         Args:
             sg: The Shotgun connection to use.
 
         Raises:
-            SGModelError: If the entity has no id, or links to an entity that hasn't been created yet.
+            SGModelError: If this entity has no ``id``, or links to another model that has not been created yet.
 
         Example:
             >>> shot = Shot.find_one(sg, [["code", "is", "SH010"]])  # doctest: +SKIP
             >>> shot.sg_status_list = "fin"  # doctest: +SKIP
             >>> shot.update(sg)  # doctest: +SKIP
         """
-        entity_id = self._require_id("update")
-        data = self._data_for_update()
-        if not data:
+        entity_id = self._get_required_id("update")
+        fields_to_update = self._build_data_for_update()
+        if not fields_to_update:
             return
-        shotgun_data = sg.update(self.__entity_type__, entity_id, data)
-        update_entities_from_shotgun(sg, [(self, shotgun_data)])
+
+        updated_entity_data = sg.update(self.__entity_type__, entity_id, fields_to_update)
+        apply_shotgun_results_to_models(sg, [(self, updated_entity_data)])
 
     def delete(self, sg: Shotgun) -> None:
-        """Delete (retire) this entity in Shotgun.
+        """Delete (move to trash) this entity in Shotgun.
 
-        The model keeps its ``id``, so you can bring the entity back with :meth:`revive`.
+        The model keeps its ``id`` so you can still restore the entity later with :meth:`revive`.
 
         Args:
             sg: The Shotgun connection to use.
 
         Raises:
-            SGModelError: If the entity has no id, or is already deleted.
+            SGModelError: If this entity has no ``id``, or is already deleted in Shotgun.
 
         Example:
             >>> shot.delete(sg)  # doctest: +SKIP
         """
-        entity_id = self._require_id("delete")
-        if not sg.delete(self.__entity_type__, entity_id):
+        entity_id = self._get_required_id("delete")
+        was_deleted = sg.delete(self.__entity_type__, entity_id)
+        if not was_deleted:
             raise SGModelError(f"Couldn't delete {self.__entity_type__} {entity_id} because it's already deleted.")
 
     def revive(self, sg: Shotgun) -> None:
-        """Bring back an entity that was deleted.
+        """Restore a deleted entity from Shotgun's trash.
 
         Args:
             sg: The Shotgun connection to use.
 
         Raises:
-            SGModelError: If the entity has no id, or is not deleted.
+            SGModelError: If this entity has no ``id``, or is not currently deleted in Shotgun.
 
         Example:
             >>> shot.delete(sg)  # doctest: +SKIP
             >>> shot.revive(sg)  # doctest: +SKIP
         """
-        entity_id = self._require_id("revive")
-        if not sg.revive(self.__entity_type__, entity_id):
+        entity_id = self._get_required_id("revive")
+        was_revived = sg.revive(self.__entity_type__, entity_id)
+        if not was_revived:
             raise SGModelError(f"Couldn't revive {self.__entity_type__} {entity_id} because it's not deleted.")
 
     @classmethod
-    def _shotgun_field_names(cls) -> list[str]:
-        """The Shotgun fields this model declares, apart from ``id``, which Shotgun always returns."""
+    def _get_shotgun_field_names(cls) -> list[str]:
+        """Return the Shotgun field names declared on this model, excluding ``id`` (which Shotgun always returns)."""
         return [field_name for field_name in cls.model_fields if field_name != "id"]
 
     @classmethod
-    def _linked_model_classes_by_field(cls) -> dict[str, list[type["SGModel"]]]:
-        """Map each entity link field to the models it can link to.
+    def _get_linked_model_classes_by_field(cls) -> dict[str, list[type["SGModel"]]]:
+        """Return a mapping from each entity link field name to the model classes it can link to.
 
         Example:
             >>> class Shot(SGModel):
@@ -327,184 +316,75 @@ class SGModel(BaseModel):
             >>> class Task(SGModel):
             ...     content: str
             ...     entity: Shot | None = None
-            >>> Task._linked_model_classes_by_field()
+            >>> Task._get_linked_model_classes_by_field()
             {'entity': [<class 'sg_model.model.Shot'>]}
         """
-        return _find_linked_model_classes_by_field(cls)
+        return find_linked_model_classes_by_field(cls)
 
-    def _linked_models(self) -> list["SGModel"]:
-        """Every model this entity's link fields currently point at."""
+    def _get_currently_linked_models(self) -> list["SGModel"]:
+        """Return every ``SGModel`` instance that this model's link fields currently point to."""
         linked_models: list[SGModel] = []
-        for field_name in self._linked_model_classes_by_field():
-            value = getattr(self, field_name)
-            values = value if isinstance(value, list) else [value]
-            linked_models.extend(item for item in values if isinstance(item, SGModel))
+        for field_name in self._get_linked_model_classes_by_field():
+            field_value = getattr(self, field_name)
+            candidate_values = field_value if isinstance(field_value, list) else [field_value]
+            linked_models.extend(item for item in candidate_values if isinstance(item, SGModel))
         return linked_models
 
-    def _require_id(self, action: str) -> int:
-        """Return this entity's id, or raise a helpful error if it hasn't been created yet."""
+    def _get_required_id(self, action_name: str) -> int:
+        """Return this entity's ``id``, or raise a helpful error if the entity has not been created yet."""
         if self.id is None:
             raise SGModelError(
-                f"Can't {action} this {self.__entity_type__} because the {self.__entity_type__} has no id yet. "
+                f"Can't {action_name} this {self.__entity_type__} because the {self.__entity_type__} has no id yet. "
                 f"Create it with create(), or load it with find()."
             )
         return self.id
 
-    def _to_shotgun_data(self) -> dict[str, Any]:
-        """Convert every field (apart from ``id``) to the values Shotgun expects, with links as link dicts."""
-        shotgun_data = {}
-        for field_name in self._shotgun_field_names():
+    def _convert_all_fields_to_shotgun_data(self) -> dict[str, Any]:
+        """Convert every declared field (except ``id``) into the values Shotgun expects, with models as link dicts."""
+        shotgun_field_values: dict[str, Any] = {}
+        for field_name in self._get_shotgun_field_names():
             try:
-                shotgun_data[field_name] = _to_shotgun_value(getattr(self, field_name))
+                shotgun_field_values[field_name] = convert_to_shotgun_value(getattr(self, field_name))
             except SGModelError as error:
                 raise SGModelError(
                     f"Can't save the {field_name!r} field of this {self.__entity_type__}. {error}"
                 ) from None
-        return shotgun_data
+        return shotgun_field_values
 
-    def _data_for_create(self) -> dict[str, Any]:
-        """The data to send to Shotgun to create this entity: every field that has a value."""
+    def _build_data_for_create(self) -> dict[str, Any]:
+        """Build the field dictionary to send when creating this entity (every field that is not ``None``)."""
         if self.id is not None:
             raise SGModelError(
                 f"{self.__entity_type__} {self.id} already exists in Shotgun, so it can't be created again. "
                 f"Use update() to save changes to it."
             )
-        return {field_name: value for field_name, value in self._to_shotgun_data().items() if value is not None}
-
-    def _data_for_update(self) -> dict[str, Any]:
-        """The data to send to Shotgun to update this entity. Empty if there is nothing to update."""
-        current_data = self._to_shotgun_data()
-        if not self.__update_changed_fields_only__:
-            return current_data
-        if self._last_saved_shotgun_data is None:
-            # Never loaded from Shotgun (e.g. built by hand with an id), so send whatever was set on it.
-            return {
-                field_name: value for field_name, value in current_data.items() if field_name in self.model_fields_set
-            }
+        all_shotgun_values = self._convert_all_fields_to_shotgun_data()
         return {
-            field_name: value
-            for field_name, value in current_data.items()
-            if value != self._last_saved_shotgun_data.get(field_name)
+            field_name: field_value for field_name, field_value in all_shotgun_values.items() if field_value is not None
+        }
+
+    def _build_data_for_update(self) -> dict[str, Any]:
+        """Build the field dictionary to send to Shotgun when updating this entity (empty if nothing changed)."""
+        current_shotgun_values = self._convert_all_fields_to_shotgun_data()
+
+        if not self.__update_changed_fields_only__:
+            return current_shotgun_values
+
+        if self._last_saved_shotgun_data is None:
+            # This model was constructed in memory with an id rather than loaded from Shotgun, so only send fields
+            # that the caller explicitly passed in or assigned.
+            return {
+                field_name: field_value
+                for field_name, field_value in current_shotgun_values.items()
+                if field_name in self.model_fields_set
+            }
+
+        return {
+            field_name: field_value
+            for field_name, field_value in current_shotgun_values.items()
+            if field_value != self._last_saved_shotgun_data.get(field_name)
         }
 
     def _remember_saved_state(self) -> None:
-        """Record the current field values as what's in Shotgun, so later changes can be detected."""
-        self._last_saved_shotgun_data = self._to_shotgun_data()
-
-
-def _value_for_comparison(value: Any) -> Any:
-    """Reduce entity links in model values and containers to their Shotgun type and id."""
-    if isinstance(value, SGModel):
-        return (value.__entity_type__, value.id)
-    if isinstance(value, BaseModel):
-        fields = {field_name: getattr(value, field_name) for field_name in type(value).model_fields}
-        fields.update(value.__pydantic_extra__ or {})
-        return (type(value), _value_for_comparison(fields))
-    if isinstance(value, dict):
-        return {key: _value_for_comparison(item) for key, item in value.items()}
-    if isinstance(value, list):
-        return [_value_for_comparison(item) for item in value]
-    if isinstance(value, tuple):
-        return tuple(_value_for_comparison(item) for item in value)
-    return value
-
-
-def _copy_entity_links(value: Any) -> Any:
-    """Copy linked models without walking their fields, including links inside ordinary model data."""
-    if isinstance(value, SGModel):
-        return value.model_copy()
-    if isinstance(value, BaseModel):
-        return _copy_model_with_entity_links(value)
-    if isinstance(value, dict):
-        return {key: _copy_entity_links(item) for key, item in value.items()}
-    if isinstance(value, list):
-        return [_copy_entity_links(item) for item in value]
-    if isinstance(value, tuple):
-        return tuple(_copy_entity_links(item) for item in value)
-    return value
-
-
-def _copy_model_with_entity_links(model: BaseModel) -> BaseModel:
-    """Copy a model's field data with distinct linked instances, preserving its field-set tracking."""
-    values = {field_name: getattr(model, field_name) for field_name in type(model).model_fields}
-    values.update(model.__pydantic_extra__ or {})
-    model_copy = model.model_copy(
-        update={field_name: _copy_entity_links(value) for field_name, value in values.items()}
-    )
-    model_copy.__pydantic_fields_set__ = model.model_fields_set.copy()
-    return model_copy
-
-
-@cache
-def _find_linked_model_classes_by_field(model_class: type[SGModel]) -> dict[str, list[type[SGModel]]]:
-    """Map each of ``model_class``'s entity link fields to the models it can link to. Cached per model."""
-    # Type hints can name models as strings, like ``list["HumanUser"]`` for a model defined further down. They are
-    # looked up in the model's module, plus the namespace Pydantic recorded for models defined inside functions.
-    namespace = {**vars(sys.modules[model_class.__module__]), **(model_class.__pydantic_parent_namespace__ or {})}
-    linked_model_classes_by_field = {}
-    for field_name, field_info in model_class.model_fields.items():
-        linked_model_classes = _model_classes_in_type_hint(field_info.annotation, namespace)
-        if linked_model_classes:
-            linked_model_classes_by_field[field_name] = linked_model_classes
-    return linked_model_classes_by_field
-
-
-def _model_classes_in_type_hint(type_hint: Any, namespace: dict[str, Any]) -> list[type[SGModel]]:
-    """Find the models a field's type hint links to, looking inside unions and lists.
-
-    Dicts are skipped, so a field hinted as ``dict`` keeps Shotgun's raw link dict.
-
-    Args:
-        type_hint: The field's type hint.
-        namespace: Where to look up models named by strings in the type hint, such as ``"HumanUser"``.
-
-    Example:
-        >>> class Shot(SGModel):
-        ...     code: str
-        >>> class Sequence(SGModel):
-        ...     code: str
-        >>> _model_classes_in_type_hint(list[Shot | Sequence] | None, {})
-        [<class 'sg_model.model.Shot'>, <class 'sg_model.model.Sequence'>]
-        >>> _model_classes_in_type_hint(list["Shot"], {"Shot": Shot})
-        [<class 'sg_model.model.Shot'>]
-        >>> _model_classes_in_type_hint(dict[str, Shot], {})
-        []
-    """
-    if isinstance(type_hint, ForwardRef):
-        type_hint = type_hint.__forward_arg__
-    if isinstance(type_hint, str):
-        # Evaluate the string the same way Python's typing.get_type_hints does.
-        type_hint = eval(type_hint, namespace)
-    origin = get_origin(type_hint)
-    if origin is None:
-        is_model_class = isinstance(type_hint, type) and issubclass(type_hint, SGModel)
-        return [type_hint] if is_model_class else []
-    if origin is dict:
-        return []
-    model_classes: list[type[SGModel]] = []
-    for type_argument in get_args(type_hint):
-        model_classes.extend(_model_classes_in_type_hint(type_argument, namespace))
-    return model_classes
-
-
-def _to_shotgun_value(value: Any) -> Any:
-    """Convert a value to what Shotgun expects, replacing models (even inside lists and dicts) with link dicts.
-
-    Example:
-        >>> class Project(SGModel):
-        ...     name: str
-        >>> _to_shotgun_value([["project", "is", Project(id=1, name="Big Buck Bunny")]])
-        [['project', 'is', {'type': 'Project', 'id': 1}]]
-    """
-    if isinstance(value, SGModel):
-        if value.id is None:
-            raise SGModelError(
-                f"It links to a {value.__entity_type__} that has no id yet. "
-                f"Create the {value.__entity_type__} in Shotgun first."
-            )
-        return {"type": value.__entity_type__, "id": value.id}
-    if isinstance(value, list):
-        return [_to_shotgun_value(item) for item in value]
-    if isinstance(value, dict):
-        return {key: _to_shotgun_value(item) for key, item in value.items()}
-    return value
+        """Save a snapshot of the current field values so future :meth:`update` calls can detect what changed."""
+        self._last_saved_shotgun_data = self._convert_all_fields_to_shotgun_data()

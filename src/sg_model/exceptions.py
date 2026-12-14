@@ -1,7 +1,7 @@
 """Exceptions raised by sg-model.
 
-Every exception the library raises on purpose inherits from :class:`SGModelError`, so callers can catch them all in
-one place.
+Every error that sg-model raises on purpose inherits from :class:`SGModelError`, so you can catch all library errors
+with a single ``except SGModelError`` block.
 
 Example:
     >>> from sg_model import SGModelError
@@ -14,4 +14,4 @@ Example:
 
 
 class SGModelError(Exception):
-    """Base class for all sg-model errors."""
+    """Base exception for all errors raised by sg-model."""

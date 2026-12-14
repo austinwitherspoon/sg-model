@@ -1,7 +1,7 @@
-"""Unit tests for model operations and :func:`sg_model.batch` that don't need a Shotgun server.
+"""Unit tests for model operations and :func:`sg_model.batch` that do not need a Shotgun server.
 
-The ``shotgun_api3.Shotgun`` connection is replaced with a mock, so these tests check what sg-model sends to Shotgun
-and how it handles the replies.
+The ``shotgun_api3.Shotgun`` connection is replaced with a mock so these tests can check what sg-model sends to
+Shotgun and how it handles errors and replies.
 """
 
 from unittest.mock import Mock
@@ -26,14 +26,14 @@ class Sequence(SGModel, entity_type="Sequence"):
 
 
 class Shot(SGModel, entity_type="Shot"):
-    """A Shot that links to a project."""
+    """A Shot that links to a Project."""
 
     code: str
     project: Project | None = None
 
 
 class Task(SGModel, entity_type="Task"):
-    """A Task whose ``entity`` can be a Shot or a Sequence."""
+    """A Task whose ``entity`` field can link to a Shot or a Sequence."""
 
     content: str
     entity: Shot | Sequence | None = None
@@ -41,21 +41,22 @@ class Task(SGModel, entity_type="Task"):
 
 @pytest.fixture
 def sg() -> Mock:
-    """A mock ``shotgun_api3`` connection."""
+    """Return a mock ``shotgun_api3`` connection."""
     return Mock(spec=Shotgun)
 
 
 def test_create_raises_when_the_entity_already_has_an_id(sg: Mock) -> None:
-    shot = Shot(id=5, code="SH010")
+    existing_shot = Shot(id=5, code="SH010")
 
     with pytest.raises(SGModelError, match=r"Shot 5 already exists"):
-        shot.create(sg)
+        existing_shot.create(sg)
 
     sg.create.assert_not_called()
 
 
 def test_create_raises_when_a_linked_entity_has_not_been_created(sg: Mock) -> None:
-    shot = Shot(code="SH010", project=Project(name="Big Buck Bunny"))
+    unsaved_project = Project(name="Big Buck Bunny")
+    shot = Shot(code="SH010", project=unsaved_project)
 
     with pytest.raises(SGModelError, match=r"'project'.*Project.*no id"):
         shot.create(sg)
@@ -63,12 +64,12 @@ def test_create_raises_when_a_linked_entity_has_not_been_created(sg: Mock) -> No
     sg.create.assert_not_called()
 
 
-@pytest.mark.parametrize("operation", ["update", "delete", "revive"])
-def test_operations_on_an_entity_without_an_id_raise(sg: Mock, operation: str) -> None:
-    shot = Shot(code="SH010")
+@pytest.mark.parametrize("operation_name", ["update", "delete", "revive"])
+def test_operations_on_an_entity_without_an_id_raise(sg: Mock, operation_name: str) -> None:
+    unsaved_shot = Shot(code="SH010")
 
     with pytest.raises(SGModelError, match=r"Shot has no id"):
-        getattr(shot, operation)(sg)
+        getattr(unsaved_shot, operation_name)(sg)
 
     assert sg.method_calls == []
 
@@ -121,18 +122,18 @@ def test_batch_raises_when_creating_an_entity_that_already_has_an_id(sg: Mock) -
     assert sg.method_calls == []
 
 
-@pytest.mark.parametrize("operation", ["update", "delete", "revive"])
-def test_batch_raises_for_entities_without_an_id(sg: Mock, operation: str) -> None:
+@pytest.mark.parametrize("operation_name", ["update", "delete", "revive"])
+def test_batch_raises_for_entities_without_an_id(sg: Mock, operation_name: str) -> None:
     with pytest.raises(SGModelError, match=r"Shot has no id"):
-        batch(sg, **{operation: [Shot(code="SH010")]})
+        batch(sg, **{operation_name: [Shot(code="SH010")]})
 
     assert sg.method_calls == []
 
 
 def test_batch_raises_when_a_linked_entity_has_not_been_created(sg: Mock) -> None:
-    project = Project(name="Big Buck Bunny")
+    unsaved_project = Project(name="Big Buck Bunny")
 
     with pytest.raises(SGModelError, match=r"'project'.*Project.*no id"):
-        batch(sg, create=[project, Shot(code="SH010", project=project)])
+        batch(sg, create=[unsaved_project, Shot(code="SH010", project=unsaved_project)])
 
     assert sg.method_calls == []
