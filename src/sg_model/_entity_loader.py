@@ -273,6 +273,13 @@ def apply_shotgun_results_to_models(
         shotgun_connection: The Shotgun connection used to load any new linked entities.
         models_and_shotgun_results: Pairs of ``(model, raw_shotgun_data)`` for each saved entity.
     """
+    # Retain every newly assigned Shotgun ID up front so that if loading a linked entity or validating the response
+    # fails, the already-committed models do not remain with ``id=None`` and risk duplicate creation on retry.
+    for model_instance, raw_entity_data in models_and_shotgun_results:
+        if model_instance.id is None and "id" in raw_entity_data:
+            object.__setattr__(model_instance, "id", raw_entity_data["id"])
+            model_instance.model_fields_set.add("id")
+
     entity_loader = EntityLoader(shotgun_connection)
     for model_instance, _ in models_and_shotgun_results:
         entity_loader.remember_existing_entity_and_links(model_instance)

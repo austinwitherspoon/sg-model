@@ -300,3 +300,35 @@ def test_batch_raises_when_a_linked_entity_has_not_been_created(sg: Mock) -> Non
         batch(sg, create=[unsaved_project, Shot(code="SH010", project=unsaved_project)])
 
     assert sg.method_calls == []
+
+
+def test_create_retains_returned_id_when_loading_new_link_fails(sg: Mock) -> None:
+    shot = Shot(code="SH010")
+    sg.create.return_value = {
+        "type": "Shot",
+        "id": 42,
+        "code": "SH010",
+        "project": {"type": "Project", "id": 99, "name": "Missing"},
+    }
+    sg.find.return_value = []
+
+    with pytest.raises(SGModelError, match=r"Project 99"):
+        shot.create(sg)
+
+    assert shot.id == 42
+
+
+def test_batch_create_retains_all_returned_ids_when_loading_new_link_fails(sg: Mock) -> None:
+    first_shot = Shot(code="SH010")
+    second_shot = Shot(code="SH020")
+    sg.batch.return_value = [
+        {"type": "Shot", "id": 42, "code": "SH010", "project": {"type": "Project", "id": 99, "name": "Missing"}},
+        {"type": "Shot", "id": 43, "code": "SH020", "project": None},
+    ]
+    sg.find.return_value = []
+
+    with pytest.raises(SGModelError, match=r"Project 99"):
+        batch(sg, create=[first_shot, second_shot])
+
+    assert first_shot.id == 42
+    assert second_shot.id == 43
