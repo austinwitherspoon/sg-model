@@ -7,7 +7,7 @@ import pytest
 from pydantic import Field, ValidationError
 from shotgun_api3.shotgun import Shotgun
 
-from sg_model import SGModel
+from sg_model import Mapped, SGModel
 
 
 class Project(SGModel, entity_type="Project"):
@@ -54,6 +54,12 @@ class ShotWithRawProject(SGModel, entity_type="Shot"):
     project: dict[str, Any] | None = None
 
 
+class FilterableShot(SGModel, entity_type="Shot"):
+    """A Shot with typed expression fields."""
+
+    code: Mapped[str]
+
+
 class ShotWithTextCutIn(SGModel, entity_type="Shot"):
     """A Shot whose ``sg_cut_in`` type does not match Shotgun's integer field."""
 
@@ -92,6 +98,18 @@ def test_find_returns_a_model_for_each_matching_entity(sg: Shotgun, project_data
         (first_shot_data["id"], "SH010", 1001),
         (second_shot_data["id"], "SH020", 1001),
     ]
+
+
+def test_find_with_nested_expression_filters(sg: Shotgun, project_data: dict[str, Any]) -> None:
+    for code in ("SH010", "SH020", "XX030"):
+        sg.create("Shot", {"code": code, "project": project_data})
+
+    expression = ((FilterableShot.code == "SH010") | (FilterableShot.code == "SH020")) & (
+        FilterableShot.code.starts_with("SH")
+    )
+    shots = FilterableShot.find(sg, expression)
+
+    assert sorted(shot.code for shot in shots) == ["SH010", "SH020"]
 
 
 def test_find_without_filters_returns_every_entity(sg: Shotgun, project_data: dict[str, Any]) -> None:

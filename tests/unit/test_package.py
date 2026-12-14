@@ -4,7 +4,16 @@ import sg_model
 
 
 def test_public_api_is_exported() -> None:
-    expected_public_names = {"SGModel", "SGModelError", "batch", "__version__"}
+    expected_public_names = {
+        "Filter",
+        "FilterField",
+        "Mapped",
+        "SGModel",
+        "SGModelError",
+        "__version__",
+        "batch",
+        "mapped_field",
+    }
     assert set(sg_model.__all__) == expected_public_names
     for exported_name in sg_model.__all__:
         assert hasattr(sg_model, exported_name)

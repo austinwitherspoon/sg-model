@@ -27,6 +27,58 @@ shots = Shot.find(
 
 `find_one` returns `None` when nothing matches. Only the fields declared on the model are requested from Shotgun.
 
+### Expression filters
+
+For SQLAlchemy-style filtering, annotate queryable fields with {class}`~sg_model.Mapped`. Instance attributes retain
+their normal Python types and Pydantic validation. Use {func}`~sg_model.mapped_field` for defaults:
+
+```python
+from sg_model import Mapped, SGModel, mapped_field
+
+
+class Shot(SGModel):
+    code: Mapped[str]
+    sg_cut_in: Mapped[int | None] = mapped_field(default=None)
+
+
+shots = Shot.find(
+    sg,
+    ((Shot.code == "SH010") | (Shot.code == "SH020")) & (Shot.sg_cut_in >= 1001),
+)
+```
+
+Use `&` for AND and `|` for OR, with parentheses around comparisons. Python's `and` and `or` cannot build filter
+expressions and raise an error instead. Expressions can also be mixed with normal filters:
+
+```python
+shots = Shot.find(sg, [["sg_status_list", "is", "ip"], Shot.code.starts_with("SH")])
+```
+
+Expressions support `==`, `!=`, `<`, `>`, `<=`, and `>=`. The inclusive comparisons become a group containing an
+equality and a strict comparison. `in_` and `not_in` take a sequence of values, for example
+`Shot.code.in_(["SH010", "SH020"])`.
+
+All other [Shotgun filter relations](https://developers.shotgridsoftware.com/python-api/reference.html#operators-and-arguments)
+are available as methods with the same names, such as `between`, `not_contains`, `in_last`, `in_calendar_week`,
+`type_is`, and `name_contains`:
+
+```python
+from sg_model import FilterField
+
+recent = FilterField("created_at").in_last(2, "WEEK")
+shot_links = FilterField("entity").type_is("Shot")
+outside_range = Shot.sg_cut_in.not_between(1001, 1100)
+```
+
+For other or future relations, `op` accepts a relation name and its arguments in the same order as Shotgun. Shotgun
+decides which relations are valid for each field type. For dot-notation paths or
+fields that are not declared on your model, use {class}`~sg_model.FilterField`, for example
+`FilterField("sg_task.Task.step.Step.id") == 2`.
+
+`Mapped` is opt-in: existing plain annotations and raw Shotgun filters continue to work. At runtime, plain annotated
+fields can also be used as expressions, but type checkers understand class-level expressions only with `Mapped`.
+`mapped_field` accepts Pydantic `Field` options such as `default_factory` and `alias`.
+
 ## Linked entities
 
 A field whose type is another model is automatically loaded as that model, along with all of its own declared fields:

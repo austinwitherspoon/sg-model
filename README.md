@@ -30,6 +30,21 @@ print(shots[0].sg_cut_in)  # int | None
 print(shots[0].project.name)  # linked entities are loaded as models too
 ```
 
+For SQLAlchemy-style expressions, annotate fields with `Mapped` and combine conditions with `&` and `|`:
+
+```python
+from sg_model import Mapped, SGModel
+
+
+class Shot(SGModel):
+    code: Mapped[str]
+
+
+shots = Shot.find(sg, (Shot.code == "SH010") | (Shot.code == "SH020"))
+```
+
+Regular Shotgun filters remain available.
+
 ## Installation
 
 ```bash

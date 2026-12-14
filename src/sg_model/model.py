@@ -29,9 +29,10 @@ from sg_model._model_comparison import build_comparison_values_for_model
 from sg_model._model_serialization import serialize_entity_with_shallow_links
 from sg_model._shotgun_links import convert_to_shotgun_value, find_linked_model_classes_by_field
 from sg_model.exceptions import SGModelError
+from sg_model.filtering import Filter, Mapped, _FilterModelMetaclass, mapped_field
 
 
-class SGModel(BaseModel):
+class SGModel(BaseModel, metaclass=_FilterModelMetaclass):
     """Base class for all Shotgun entity models.
 
     Create one subclass per Shotgun entity type, and list the fields you want to work with as typed attributes. Pass
@@ -71,7 +72,7 @@ class SGModel(BaseModel):
     __update_changed_fields_only__: ClassVar[bool] = True
     """Whether :meth:`update` sends only changed fields (``True``) or every field (``False``)."""
 
-    id: int | None = None
+    id: Mapped[int | None] = mapped_field(default=None)
     """The Shotgun ID of the entity, or ``None`` if it has not been created yet."""
 
     _last_saved_shotgun_data: dict[str, Any] | None = PrivateAttr(default=None)
@@ -136,7 +137,7 @@ class SGModel(BaseModel):
     def find(
         cls,
         sg: Shotgun,
-        filters: Sequence[list[Any] | dict[str, Any]] = (),
+        filters: Sequence[list[Any] | dict[str, Any] | Filter] | Filter = (),
         order: Sequence[dict[str, str]] | None = None,
         limit: int = 0,
     ) -> list[Self]:
@@ -148,8 +149,8 @@ class SGModel(BaseModel):
 
         Args:
             sg: The Shotgun connection to query.
-            filters: Shotgun filters, such as ``[["code", "is", "SH010"]]``. You can pass models directly as filter
-                values, such as ``[["project", "is", project]]``. Omit to find every entity of this type.
+            filters: Shotgun filters, such as ``[["code", "is", "SH010"]]``, or a filter expression.
+                You can pass models directly as filter values. Omit to find every entity of this type.
             order: How to sort the results, such as ``[{"field_name": "code", "direction": "asc"}]``.
             limit: Maximum number of entities to return. ``0`` means no limit.
 
@@ -167,7 +168,12 @@ class SGModel(BaseModel):
         """
         # shotgun_api3 types ``order`` as a TypedDict list, which plain dict lists do not satisfy for type checkers.
         shotgun_sort_order: list[Any] | None = list(order) if order else None
-        shotgun_filters = convert_to_shotgun_value(list(filters))
+        raw_filters = (
+            [filters.to_shotgun()]
+            if isinstance(filters, Filter)
+            else [item.to_shotgun() if isinstance(item, Filter) else item for item in filters]
+        )
+        shotgun_filters = convert_to_shotgun_value(raw_filters)
         raw_entities_from_shotgun = sg.find(
             cls.__entity_type__,
             shotgun_filters,
@@ -187,7 +193,7 @@ class SGModel(BaseModel):
     def find_one(
         cls,
         sg: Shotgun,
-        filters: Sequence[list[Any] | dict[str, Any]] = (),
+        filters: Sequence[list[Any] | dict[str, Any] | Filter] | Filter = (),
         order: Sequence[dict[str, str]] | None = None,
     ) -> Self | None:
         """Find the first entity of this model's type that matches the given Shotgun filters.
@@ -196,7 +202,7 @@ class SGModel(BaseModel):
 
         Args:
             sg: The Shotgun connection to query.
-            filters: Shotgun filters, such as ``[["code", "is", "SH010"]]``.
+            filters: Shotgun filters, such as ``[["code", "is", "SH010"]]``, or a filter expression.
             order: How to sort the results before picking the first one.
 
         Returns:

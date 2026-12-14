@@ -9,5 +9,15 @@ Everything listed here is public, and can be imported from the top-level `sg_mod
 
 .. autofunction:: sg_model.batch
 
+.. autoclass:: sg_model.Filter
+   :members:
+
+.. autoclass:: sg_model.FilterField
+   :members:
+
+.. autoclass:: sg_model.Mapped
+
+.. autofunction:: sg_model.mapped_field
+
 .. autoexception:: sg_model.SGModelError
 ```

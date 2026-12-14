@@ -14,8 +14,9 @@ from importlib.metadata import version
 
 from sg_model._batch_operations import batch
 from sg_model.exceptions import SGModelError
+from sg_model.filtering import Filter, FilterField, Mapped, mapped_field
 from sg_model.model import SGModel
 
 __version__ = version("sg-model")
 
-__all__ = ["SGModel", "SGModelError", "__version__", "batch"]
+__all__ = ["Filter", "FilterField", "Mapped", "SGModel", "SGModelError", "__version__", "batch", "mapped_field"]

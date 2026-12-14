@@ -1,5 +1,7 @@
 # Changelog
 
+- Added optional SQLAlchemy-style filter expressions while retaining normal Shotgun filters.
+
 All notable changes to sg-model are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
