@@ -1,3 +1,17 @@
+<img src="./docs/sg-model-social-preview.png" alt="sg-model social preview" width="100%">
+
+[Documentation](https://austinwitherspoon.github.io/sg-model/) |
+[Releases](https://github.com/austinwitherspoon/sg-model/releases) |
+[PyPI](https://pypi.org/project/sg-model/)
+
+If you find this project useful you may also be interested in these:
+
+**[fake-sg](https://github.com/austinwitherspoon/fake-sg)**: A better mockgun. Shotgun emulator
+with 100% API compatibility for better unit tests.
+
+**[sg-tools](https://github.com/austinwitherspoon/sg-tools)**: Useful python utilities for shotgun
+code. Async Shotgun client, caching, and more.
+
 # sg-model
 
 **Typed, Pydantic-powered models for Autodesk ShotGrid / Flow Production Tracking (Shotgun).**

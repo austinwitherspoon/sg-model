@@ -46,6 +46,15 @@ jobs:
           fi
           uv version --frozen "${tag#v}"
 
+      - name: Bake README links for PyPI
+        run: |
+          sed -i \
+            -e "s|src=\"./docs/sg-model-social-preview.png\"|src=\"https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${GITHUB_REF_NAME}/docs/sg-model-social-preview.png\"|g" \
+            -e "s|](docs/)|](https://github.com/${GITHUB_REPOSITORY}/tree/${GITHUB_REF_NAME}/docs/)|g" \
+            -e "s|](AGENTS.md)|](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/AGENTS.md)|g" \
+            -e "s|](LICENSE)|](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/LICENSE)|g" \
+            README.md
+
       - name: Build sdist and wheel
         run: uv build
 
