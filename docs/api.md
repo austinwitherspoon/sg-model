@@ -4,9 +4,10 @@ Everything listed here is public, and can be imported from the top-level `sg_mod
 
 ```{eval-rst}
 .. autoclass:: sg_model.SGModel
+   :members: find, find_one, create, update, delete, revive
    :exclude-members: model_config
 
-.. autoclass:: sg_model.Session
+.. autofunction:: sg_model.batch
 
 .. autoexception:: sg_model.SGModelError
 ```

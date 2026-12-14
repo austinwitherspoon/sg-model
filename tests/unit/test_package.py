@@ -4,7 +4,7 @@ import sg_model
 
 
 def test_public_api_is_exported() -> None:
-    assert set(sg_model.__all__) == {"SGModel", "SGModelError", "Session", "__version__"}
+    assert set(sg_model.__all__) == {"SGModel", "SGModelError", "batch", "__version__"}
     for name in sg_model.__all__:
         assert hasattr(sg_model, name)
 

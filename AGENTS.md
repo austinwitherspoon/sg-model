@@ -113,27 +113,25 @@ private helpers). We use **Google style**, rendered by Sphinx's `napoleon` exten
 - Don't repeat type information in docstrings. The annotations are the source of truth.
 
 ```python
-ModelT = TypeVar("ModelT", bound=SGModel)
+@classmethod
+def find_one(cls, sg: Shotgun, filters: Sequence[list[Any]] = ()) -> Self | None:
+    """Find the first entity of this model's type that matches the given filters.
 
-
-def find_one(self, model: type[ModelT], *filters: Filter) -> ModelT | None:
-    """Find the first entity of a model type that matches the given filters.
-
-    Only the fields declared on ``model`` are requested from Shotgun.
+    Only the fields declared on the model are requested from Shotgun.
 
     Args:
-        model: The model class to query, e.g. ``Shot``.
-        *filters: Filter expressions built from model fields. All filters must match.
+        sg: The Shotgun connection to query.
+        filters: Shotgun filters. All filters must match.
 
     Returns:
         The first matching entity, or ``None`` if nothing matches.
 
     Raises:
-        SGModelError: If Shotgun rejects the query.
+        SGModelError: If a linked entity can't be loaded.
 
     Example:
-        >>> shot = session.find_one(Shot, Shot.code == "SH010")
-        >>> shot.code
+        >>> shot = Shot.find_one(sg, [["code", "is", "SH010"]])  # doctest: +SKIP
+        >>> shot.code  # doctest: +SKIP
         'SH010'
     """
 ```
@@ -178,7 +176,7 @@ reproduces the bug.
 
 - Exercise full user workflows end to end: define models, connect, create, query, update, delete, follow entity links.
 - Run against [fake-sg](https://github.com/austinwitherspoon/fake-sg), a local Shotgun server that the real
-  `shotgun_api3` client talks to over HTTP. Use the `session` / `sg` fixtures in `tests/integration/conftest.py`:
+  `shotgun_api3` client talks to over HTTP. Use the `sg` fixture in `tests/integration/conftest.py`:
   each test gets its own fresh, empty site with Shotgun's standard schema. Don't use `mockgun`.
 - Tests that need a real Shotgun site are marked `@pytest.mark.live` and are skipped unless the `SG_TEST_URL`,
   `SG_TEST_SCRIPT_NAME`, and `SG_TEST_API_KEY` environment variables are set. Live tests must only touch a dedicated
@@ -215,4 +213,5 @@ Before finishing a change:
 - [ ] Type hints and docstrings (with examples) on everything new or changed.
 - [ ] Unit tests and, where it involves a user workflow, integration tests.
 - [ ] Pre-commit hooks (ruff, ty, and the rest), `pytest` (coverage ≥ 90%), and the docs build all pass.
+      Use pre-commit run --all-files
 - [ ] Docs and README updated if user-facing behavior changed.

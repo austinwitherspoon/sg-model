@@ -5,12 +5,11 @@ project, and clean up everything a test creates.
 """
 
 import pytest
-
-from sg_model import Session
+from shotgun_api3.shotgun import Shotgun
 
 pytestmark = pytest.mark.live
 
 
-def test_live_session_can_reach_the_server(live_session: Session) -> None:
-    info = live_session.connection.info()
+def test_live_site_can_be_reached(live_sg: Shotgun) -> None:
+    info = live_sg.info()
     assert "version" in info
