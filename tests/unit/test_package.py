@@ -12,6 +12,7 @@ def test_public_api_is_exported() -> None:
         "SGModelError",
         "__version__",
         "batch",
+        "batch_async",
         "mapped_field",
     }
     assert set(sg_model.__all__) == expected_public_names

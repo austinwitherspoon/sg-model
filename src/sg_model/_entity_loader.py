@@ -15,10 +15,11 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Collection, Mapping, Sequence
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, Generic, TypeVar
 
 from pydantic import AliasChoices
 from pydantic_core import SchemaValidator
+from sg_tools import AsyncShotgun
 from shotgun_api3.shotgun import Shotgun
 
 from sg_model._shotgun_links import (
@@ -32,6 +33,7 @@ if TYPE_CHECKING:
     from sg_model.model import SGModel
 
 ModelType = TypeVar("ModelType", bound="SGModel")
+ConnectionType = TypeVar("ConnectionType", Shotgun, AsyncShotgun)
 
 # Pydantic 2.11+ added ``by_name`` / ``by_alias`` to ``SchemaValidator.validate_python``; older supported 2.x
 # versions validate aliased fields only by their validation alias unless remapped.
@@ -72,7 +74,7 @@ def _validate_model_in_place(model_instance: SGModel, field_values: dict[str, An
         model_class.__pydantic_validator__.validate_python(remapped_values, self_instance=model_instance)
 
 
-class EntityLoader:
+class EntityLoader(Generic[ConnectionType]):
     """Hydrates models from raw Shotgun data, loads their linked entities, and validates everything at the end.
 
     Create one ``EntityLoader`` per top-level operation (such as a single ``find`` call), register raw Shotgun
@@ -80,7 +82,7 @@ class EntityLoader:
     :meth:`load_all_linked_entities_and_validate`.
     """
 
-    def __init__(self, shotgun_connection: Shotgun) -> None:
+    def __init__(self, shotgun_connection: ConnectionType) -> None:
         """Create a loader that uses ``shotgun_connection`` to query any linked entities."""
         self._shotgun_connection = shotgun_connection
         self._loaded_entities_by_class_and_id: dict[tuple[type[SGModel], int], SGModel] = {}
@@ -170,7 +172,7 @@ class EntityLoader:
         self._queue_unloaded_links_from_field_values(model_class, merged_field_values)
         return model_instance
 
-    def load_all_linked_entities_and_validate(self) -> None:
+    def load_all_linked_entities_and_validate(self: EntityLoader[Shotgun]) -> None:
         """Load every queued linked entity level by level, then replace links and validate every model.
 
         Raises:
@@ -185,6 +187,22 @@ class EntityLoader:
             for model_class, entity_ids in pending_ids_for_this_round.items():
                 self._fetch_missing_entities_from_shotgun(model_class, entity_ids)
 
+        self._replace_links_and_validate_all_entities()
+
+    async def load_all_linked_entities_and_validate_async(self: EntityLoader[AsyncShotgun]) -> None:
+        """Asynchronously load queued links, then replace links and validate every model."""
+        while self._entity_ids_waiting_to_be_loaded:
+            pending_ids_for_this_round = self._entity_ids_waiting_to_be_loaded
+            self._entity_ids_waiting_to_be_loaded = {}
+            for model_class, entity_ids in pending_ids_for_this_round.items():
+                unloaded_entity_ids = self._unloaded_entity_ids(model_class, entity_ids)
+                if unloaded_entity_ids:
+                    fetched = await self._shotgun_connection.find(
+                        model_class.__entity_type__,
+                        [["id", "in", unloaded_entity_ids]],
+                        model_class._get_shotgun_field_names(),
+                    )
+                    self._add_fetched_entities(model_class, unloaded_entity_ids, fetched)
         self._replace_links_and_validate_all_entities()
 
     def _queue_unloaded_links_from_field_values(
@@ -203,14 +221,12 @@ class EntityLoader:
                 if entity_cache_key not in self._loaded_entities_by_class_and_id:
                     self._entity_ids_waiting_to_be_loaded.setdefault(linked_model_class, set()).add(shotgun_link["id"])
 
-    def _fetch_missing_entities_from_shotgun(self, model_class: type[SGModel], entity_ids: set[int]) -> None:
+    def _fetch_missing_entities_from_shotgun(
+        self: EntityLoader[Shotgun], model_class: type[SGModel], entity_ids: set[int]
+    ) -> None:
         """Fetch all unloaded entities of ``model_class`` with the given IDs in a single Shotgun query."""
         # Skip any entity that was already loaded earlier in this same round by another query.
-        unloaded_entity_ids = sorted(
-            entity_id
-            for entity_id in entity_ids
-            if (model_class, entity_id) not in self._loaded_entities_by_class_and_id
-        )
+        unloaded_entity_ids = self._unloaded_entity_ids(model_class, entity_ids)
         if not unloaded_entity_ids:
             return
 
@@ -219,6 +235,23 @@ class EntityLoader:
             [["id", "in", unloaded_entity_ids]],
             model_class._get_shotgun_field_names(),
         )
+        self._add_fetched_entities(model_class, unloaded_entity_ids, fetched_raw_entities)
+
+    def _unloaded_entity_ids(self, model_class: type[SGModel], entity_ids: set[int]) -> list[int]:
+        """Return IDs not already loaded, in a deterministic order."""
+        return sorted(
+            entity_id
+            for entity_id in entity_ids
+            if (model_class, entity_id) not in self._loaded_entities_by_class_and_id
+        )
+
+    def _add_fetched_entities(
+        self,
+        model_class: type[SGModel],
+        unloaded_entity_ids: list[int],
+        fetched_raw_entities: Sequence[Mapping[str, Any]],
+    ) -> None:
+        """Register fetched entities and report any IDs that were not returned."""
         for raw_entity_data in fetched_raw_entities:
             self.add_raw_shotgun_entity(model_class, raw_entity_data)
 
@@ -351,6 +384,27 @@ def apply_shotgun_results_to_models(
         models_and_shotgun_results: Pairs of ``(model, raw_shotgun_data)`` for each saved entity.
         partial_models: Models whose Shotgun reply only contains updated fields rather than all declared fields.
     """
+    entity_loader = _prepare_shotgun_results(shotgun_connection, models_and_shotgun_results, partial_models)
+    entity_loader.load_all_linked_entities_and_validate()
+
+
+async def apply_shotgun_results_to_models_async(
+    shotgun_connection: AsyncShotgun,
+    models_and_shotgun_results: Sequence[tuple[SGModel, Mapping[str, Any]]],
+    *,
+    partial_models: Collection[SGModel] = (),
+) -> None:
+    """Asynchronously update models with Shotgun results and hydrate any new links."""
+    entity_loader = _prepare_shotgun_results(shotgun_connection, models_and_shotgun_results, partial_models)
+    await entity_loader.load_all_linked_entities_and_validate_async()
+
+
+def _prepare_shotgun_results(
+    shotgun_connection: ConnectionType,
+    models_and_shotgun_results: Sequence[tuple[SGModel, Mapping[str, Any]]],
+    partial_models: Collection[SGModel],
+) -> EntityLoader[ConnectionType]:
+    """Register saved models and results for subsequent synchronous or asynchronous hydration."""
     # Retain every newly assigned Shotgun ID up front so that if loading a linked entity or validating the response
     # fails, the already-committed models do not remain with ``id=None`` and risk duplicate creation on retry.
     for model_instance, raw_entity_data in models_and_shotgun_results:
@@ -369,4 +423,4 @@ def apply_shotgun_results_to_models(
             existing_model=model_instance,
             partial_update=id(model_instance) in partial_model_ids,
         )
-    entity_loader.load_all_linked_entities_and_validate()
+    return entity_loader

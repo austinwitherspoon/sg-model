@@ -23,15 +23,26 @@ from pydantic import (
     model_serializer,
     model_validator,
 )
+from sg_tools import AsyncShotgun
 from shotgun_api3.shotgun import Shotgun
 from typing_extensions import Self
 
-from sg_model._entity_loader import EntityLoader, apply_shotgun_results_to_models
+from sg_model._entity_loader import EntityLoader, apply_shotgun_results_to_models, apply_shotgun_results_to_models_async
 from sg_model._model_comparison import build_comparison_values_for_model
 from sg_model._model_serialization import serialize_entity_with_shallow_links
 from sg_model._shotgun_links import convert_to_shotgun_value, find_linked_model_classes_by_field
 from sg_model.exceptions import SGModelError
 from sg_model.filtering import Filter, Mapped, _FilterModelMetaclass, mapped_field
+
+
+def _prepare_filters(filters: Sequence[list[Any] | dict[str, Any] | Filter] | Filter) -> Any:
+    """Convert model values and filter expressions to Shotgun filters."""
+    raw_filters = (
+        [filters.to_shotgun()]
+        if isinstance(filters, Filter)
+        else [item.to_shotgun() if isinstance(item, Filter) else item for item in filters]
+    )
+    return convert_to_shotgun_value(raw_filters)
 
 
 class SGModel(BaseModel, metaclass=_FilterModelMetaclass):
@@ -194,12 +205,7 @@ class SGModel(BaseModel, metaclass=_FilterModelMetaclass):
         """
         # shotgun_api3 types ``order`` as a TypedDict list, which plain dict lists do not satisfy for type checkers.
         shotgun_sort_order: list[Any] | None = list(order) if order else None
-        raw_filters = (
-            [filters.to_shotgun()]
-            if isinstance(filters, Filter)
-            else [item.to_shotgun() if isinstance(item, Filter) else item for item in filters]
-        )
-        shotgun_filters = convert_to_shotgun_value(raw_filters)
+        shotgun_filters = _prepare_filters(filters)
         raw_entities_from_shotgun = sg.find(
             cls.__entity_type__,
             shotgun_filters,
@@ -214,6 +220,46 @@ class SGModel(BaseModel, metaclass=_FilterModelMetaclass):
         ]
         entity_loader.load_all_linked_entities_and_validate()
         return loaded_models
+
+    @classmethod
+    async def find_async(
+        cls,
+        sg: AsyncShotgun,
+        filters: Sequence[list[Any] | dict[str, Any] | Filter] | Filter = (),
+        order: Sequence[dict[str, str]] | None = None,
+        limit: int = 0,
+    ) -> list[Self]:
+        """Find matching entities asynchronously, including their linked models.
+
+        Accepts the same filters, ordering and limit as :meth:`find`.
+
+        Args:
+            sg: The async Shotgun connection to query.
+            filters: Shotgun filters or a filter expression.
+            order: Sort order for the results.
+            limit: Maximum number of entities, or zero for no limit.
+
+        Returns:
+            The matching validated models.
+
+        Raises:
+            SGModelError: If a linked entity cannot be loaded.
+            pydantic.ValidationError: If returned data does not match the model.
+
+        Example:
+            >>> shots = await Shot.find_async(sg, [["code", "is", "SH010"]])  # doctest: +SKIP
+        """
+        raw_entities = await sg.find(
+            cls.__entity_type__,
+            _prepare_filters(filters),
+            cls._get_shotgun_field_names(),
+            order=list(order) if order else None,
+            limit=limit,
+        )
+        loader = EntityLoader(sg)
+        models = [loader.add_raw_shotgun_entity(cls, raw_entity) for raw_entity in raw_entities]
+        await loader.load_all_linked_entities_and_validate_async()
+        return models
 
     @classmethod
     def find_one(
@@ -246,6 +292,33 @@ class SGModel(BaseModel, metaclass=_FilterModelMetaclass):
         matching_entities = cls.find(sg, filters, order=order, limit=1)
         return matching_entities[0] if matching_entities else None
 
+    @classmethod
+    async def find_one_async(
+        cls,
+        sg: AsyncShotgun,
+        filters: Sequence[list[Any] | dict[str, Any] | Filter] | Filter = (),
+        order: Sequence[dict[str, str]] | None = None,
+    ) -> Self | None:
+        """Find the first matching entity asynchronously.
+
+        Args:
+            sg: The async Shotgun connection to query.
+            filters: Shotgun filters or a filter expression.
+            order: Sort order before picking the first result.
+
+        Returns:
+            The first matching model, or ``None``.
+
+        Raises:
+            SGModelError: If a linked entity cannot be loaded.
+            pydantic.ValidationError: If returned data does not match the model.
+
+        Example:
+            >>> shot = await Shot.find_one_async(sg, [["code", "is", "SH010"]])  # doctest: +SKIP
+        """
+        matching_entities = await cls.find_async(sg, filters, order=order, limit=1)
+        return matching_entities[0] if matching_entities else None
+
     def create(self, sg: Shotgun) -> None:
         """Create this entity in Shotgun.
 
@@ -270,6 +343,21 @@ class SGModel(BaseModel, metaclass=_FilterModelMetaclass):
             self._get_shotgun_field_names(),
         )
         apply_shotgun_results_to_models(sg, [(self, created_entity_data)])
+
+    async def create_async(self, sg: AsyncShotgun) -> None:
+        """Create this entity asynchronously, updating it with the returned fields as in :meth:`create`.
+
+        Args:
+            sg: The async Shotgun connection to use.
+
+        Raises:
+            SGModelError: If this entity already exists or a linked model has not been created.
+
+        Example:
+            >>> await shot.create_async(sg)  # doctest: +SKIP
+        """
+        data = await sg.create(self.__entity_type__, self._build_data_for_create(), self._get_shotgun_field_names())
+        await apply_shotgun_results_to_models_async(sg, [(self, data)])
 
     def update(self, sg: Shotgun) -> None:
         """Save changes on this entity to Shotgun.
@@ -296,6 +384,25 @@ class SGModel(BaseModel, metaclass=_FilterModelMetaclass):
         updated_entity_data = sg.update(self.__entity_type__, entity_id, fields_to_update)
         apply_shotgun_results_to_models(sg, [(self, updated_entity_data)], partial_models=(self,))
 
+    async def update_async(self, sg: AsyncShotgun) -> None:
+        """Save changed fields asynchronously, with the same behavior as :meth:`update`.
+
+        Args:
+            sg: The async Shotgun connection to use.
+
+        Raises:
+            SGModelError: If this entity has no ID or a linked model has not been created.
+
+        Example:
+            >>> await shot.update_async(sg)  # doctest: +SKIP
+        """
+        entity_id = self._get_required_id("update")
+        fields = self._build_data_for_update()
+        if not fields:
+            return
+        data = await sg.update(self.__entity_type__, entity_id, fields)
+        await apply_shotgun_results_to_models_async(sg, [(self, data)], partial_models=(self,))
+
     def delete(self, sg: Shotgun) -> None:
         """Delete (move to trash) this entity in Shotgun.
 
@@ -315,6 +422,22 @@ class SGModel(BaseModel, metaclass=_FilterModelMetaclass):
         if not was_deleted:
             raise SGModelError(f"Couldn't delete {self.__entity_type__} {entity_id} because it's already deleted.")
 
+    async def delete_async(self, sg: AsyncShotgun) -> None:
+        """Delete this entity asynchronously, preserving its ID.
+
+        Args:
+            sg: The async Shotgun connection to use.
+
+        Raises:
+            SGModelError: If this entity has no ID or is already deleted.
+
+        Example:
+            >>> await shot.delete_async(sg)  # doctest: +SKIP
+        """
+        entity_id = self._get_required_id("delete")
+        if not await sg.delete(self.__entity_type__, entity_id):
+            raise SGModelError(f"Couldn't delete {self.__entity_type__} {entity_id} because it's already deleted.")
+
     def revive(self, sg: Shotgun) -> None:
         """Restore a deleted entity from Shotgun's trash.
 
@@ -331,6 +454,22 @@ class SGModel(BaseModel, metaclass=_FilterModelMetaclass):
         entity_id = self._get_required_id("revive")
         was_revived = sg.revive(self.__entity_type__, entity_id)
         if not was_revived:
+            raise SGModelError(f"Couldn't revive {self.__entity_type__} {entity_id} because it's not deleted.")
+
+    async def revive_async(self, sg: AsyncShotgun) -> None:
+        """Restore a deleted entity asynchronously.
+
+        Args:
+            sg: The async Shotgun connection to use.
+
+        Raises:
+            SGModelError: If this entity has no ID or is not deleted.
+
+        Example:
+            >>> await shot.revive_async(sg)  # doctest: +SKIP
+        """
+        entity_id = self._get_required_id("revive")
+        if not await sg.revive(self.__entity_type__, entity_id):
             raise SGModelError(f"Couldn't revive {self.__entity_type__} {entity_id} because it's not deleted.")
 
     @classmethod

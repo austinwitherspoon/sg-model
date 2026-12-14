@@ -8,6 +8,8 @@ from shotgun_api3.shotgun import Shotgun
 
 from sg_model import SGModel, batch
 
+pytestmark = pytest.mark.usefixtures("operation_mode")
+
 
 class Project(SGModel, entity_type="Project"):
     """A Project."""

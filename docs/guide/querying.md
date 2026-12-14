@@ -27,6 +27,19 @@ shots = Shot.find(
 
 `find_one` returns `None` when nothing matches. Only the fields declared on the model are requested from Shotgun.
 
+## Async queries
+
+Use an `AsyncShotgun` connection from `sg-utils` and await {meth}`~sg_model.SGModel.find_async` or
+{meth}`~sg_model.SGModel.find_one_async`. Filters, ordering, limits, and linked entity loading work the same way:
+
+```python
+from sg_tools import AsyncShotgun
+
+async with AsyncShotgun("https://yourstudio.shotgrid.autodesk.com", script_name="my_tool", api_key="...") as sg:
+    shots = await Shot.find_async(sg, [["sg_status_list", "is", "ip"]], limit=10)
+    shot = await Shot.find_one_async(sg, [["code", "is", "SH010"]])
+```
+
 ### Expression filters
 
 For SQLAlchemy-style filtering, annotate queryable fields with {class}`~sg_model.Mapped`. Instance attributes retain
