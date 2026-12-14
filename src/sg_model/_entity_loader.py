@@ -96,6 +96,8 @@ class EntityLoader:
         Used when creating or updating an entity, so its link fields keep pointing at the same Python model objects
         after Shotgun replies.
         """
+        from sg_model.model import SGModel
+
         already_visited_object_ids: set[int] = set()
         entities_left_to_check = [starting_entity]
 
@@ -106,8 +108,17 @@ class EntityLoader:
             already_visited_object_ids.add(id(current_entity))
 
             if current_entity.id is not None:
-                entity_cache_key = (type(current_entity), current_entity.id)
-                self._loaded_entities_by_class_and_id.setdefault(entity_cache_key, current_entity)
+                for base_class in type(current_entity).__mro__:
+                    if (
+                        isinstance(base_class, type)
+                        and issubclass(base_class, SGModel)
+                        and base_class is not SGModel
+                        and base_class.__entity_type__ == current_entity.__entity_type__
+                    ):
+                        self._loaded_entities_by_class_and_id.setdefault(
+                            (base_class, current_entity.id),
+                            current_entity,
+                        )
 
             entities_left_to_check.extend(current_entity._get_currently_linked_models())
 

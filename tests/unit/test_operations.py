@@ -332,3 +332,26 @@ def test_batch_create_retains_all_returned_ids_when_loading_new_link_fails(sg: M
 
     assert first_shot.id == 42
     assert second_shot.id == 43
+
+
+def test_create_preserves_subclass_instance_for_parent_declared_link(sg: Mock) -> None:
+    class StudioProject(Project):
+        """A Project subclass with an extra studio-specific field."""
+
+        studio_code: str
+
+    studio_project = StudioProject(id=10, name="Big Buck Bunny", studio_code="BBB")
+    shot = Shot(code="SH010", project=studio_project)
+    sg.create.return_value = {
+        "type": "Shot",
+        "id": 1,
+        "code": "SH010",
+        "project": {"type": "Project", "id": 10, "name": "Big Buck Bunny"},
+    }
+
+    shot.create(sg)
+
+    sg.find.assert_not_called()
+    assert shot.project is studio_project
+    assert isinstance(shot.project, StudioProject)
+    assert shot.project.studio_code == "BBB"
