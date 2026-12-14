@@ -51,7 +51,7 @@ We use [uv](https://docs.astral.sh/uv/) for everything. Don't use `pip` directly
 | Format                 | `uv run ruff format .`                                     |
 | Type check             | `uv run ty check`                                          |
 | Build docs             | `uv run sphinx-build -W -b html docs docs/_build/html`     |
-| All pre-commit hooks   | `uvx pre-commit run --all-files`                           |
+| All pre-commit hooks   | `uvx --python 3.11 pre-commit run --all-files`             |
 
 **Before considering any change done, all of these must pass:** the pre-commit hooks (which include ruff check, ruff
 format, and ty), the full test suite with coverage at or above the threshold, and a docs build with warnings treated
@@ -63,11 +63,11 @@ as errors (`-W`).
 (`.pre-commit-config.yaml`), so a commit that passes locally passes the CI lint job. Set it up once per clone:
 
 ```bash
-uv tool install pre-commit
+uv tool install --python 3.11 pre-commit
 pre-commit install
 ```
 
-pre-commit isn't a project dependency: it needs Python 3.11+, and our project environment uses 3.10.
+pre-commit isn't a project dependency: some hooks need Python 3.11+, and our project environment uses 3.10.
 
 The hooks:
 
@@ -82,7 +82,7 @@ The hooks:
 - **pre-commit-hooks:** whitespace, end-of-file, LF line endings (also enforced by `.gitattributes`), valid
   YAML/TOML, merge conflict markers, large files, private keys, leftover debugger calls, and test file naming.
 
-Run `uvx pre-commit autoupdate` now and then to update the hook versions. Ruff and ty are updated with
+Run `uvx --python 3.11 pre-commit autoupdate` now and then to update the hook versions. Ruff and ty are updated with
 `uv lock --upgrade-package ruff --upgrade-package ty` instead.
 
 Keep tool configuration in `pyproject.toml` (not in separate config files) where the tool supports it.

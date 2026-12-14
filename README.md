@@ -138,10 +138,10 @@ uv run ty check            # type check
 ```
 
 Install the [pre-commit](https://pre-commit.com/) hooks once per clone. They run ruff, ty, and a few other checks on
-every commit, the same as CI:
+every commit, the same as CI. The hooks need Python 3.11, separate from the project's Python 3.10 environment:
 
 ```bash
-uv tool install pre-commit
+uv tool install --python 3.11 pre-commit
 pre-commit install
 ```
 

@@ -28,7 +28,7 @@ jobs:
         run: uv sync --locked
       - name: Run pre-commit hooks
         # The same hooks as .pre-commit-config.yaml: ruff, ty, typos, uv-lock, zizmor, and file checks.
-        run: uvx pre-commit run --all-files --show-diff-on-failure --color=always
+        run: uvx --python 3.11 pre-commit run --all-files --show-diff-on-failure --color=always
 
   test:
     name: Test (Python ${{ matrix.python-version }})
