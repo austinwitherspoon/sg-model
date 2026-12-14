@@ -230,10 +230,13 @@ class EntityLoader:
 
     def _replace_links_and_validate_all_entities(self) -> None:
         """Swap raw Shotgun link dicts for loaded model instances, then validate every model in place."""
+        resolved_field_values_by_key: dict[tuple[type[SGModel], int], dict[str, Any]] = {}
+
+        # Phase 1: resolve every link dictionary across the whole graph before any validator runs so even circular
+        # links never expose raw Shotgun link dictionaries to validators.
         for entity_cache_key, raw_field_values in self._raw_field_values_waiting_for_validation.items():
             model_instance = self._loaded_entities_by_class_and_id[entity_cache_key]
-            model_class = type(model_instance)
-            linked_model_classes_by_field = model_class._get_linked_model_classes_by_field()
+            linked_model_classes_by_field = type(model_instance)._get_linked_model_classes_by_field()
 
             field_values_with_models = {
                 field_name: self._replace_shotgun_links_with_loaded_models(
@@ -242,12 +245,50 @@ class EntityLoader:
                 )
                 for field_name, field_value in raw_field_values.items()
             }
+            resolved_field_values_by_key[entity_cache_key] = field_values_with_models
+
+            for field_name in linked_model_classes_by_field:
+                if field_name in field_values_with_models:
+                    object.__setattr__(model_instance, field_name, field_values_with_models[field_name])
+
+        # Phase 2: validate linked entities before the entities that link to them so parent validators see fully
+        # validated child models.
+        validation_order = self._order_entities_for_validation(resolved_field_values_by_key)
+        for entity_cache_key in validation_order:
+            model_instance = self._loaded_entities_by_class_and_id[entity_cache_key]
             # Validate into ``self_instance`` so every other model that links to this object keeps pointing at the
             # exact same Python instance.
-            _validate_model_in_place(model_instance, field_values_with_models)
-            model_instance._remember_saved_state()
+            _validate_model_in_place(model_instance, resolved_field_values_by_key[entity_cache_key])
+
+        for entity_cache_key in validation_order:
+            self._loaded_entities_by_class_and_id[entity_cache_key]._remember_saved_state()
 
         self._raw_field_values_waiting_for_validation.clear()
+
+    def _order_entities_for_validation(
+        self,
+        resolved_field_values_by_key: dict[tuple[type[SGModel], int], dict[str, Any]],
+    ) -> list[tuple[type[SGModel], int]]:
+        """Return pending entity keys in post-order so dependencies are validated before dependents."""
+        ordered_keys: list[tuple[type[SGModel], int]] = []
+        visited_keys: set[tuple[type[SGModel], int]] = set()
+        key_by_object_id = {id(self._loaded_entities_by_class_and_id[key]): key for key in resolved_field_values_by_key}
+
+        def visit(entity_key: tuple[type[SGModel], int]) -> None:
+            if entity_key in visited_keys:
+                return
+            visited_keys.add(entity_key)
+            for field_value in resolved_field_values_by_key[entity_key].values():
+                candidate_items = field_value if isinstance(field_value, list) else [field_value]
+                for item in candidate_items:
+                    dependency_key = key_by_object_id.get(id(item))
+                    if dependency_key is not None:
+                        visit(dependency_key)
+            ordered_keys.append(entity_key)
+
+        for entity_key in resolved_field_values_by_key:
+            visit(entity_key)
+        return ordered_keys
 
     def _replace_shotgun_links_with_loaded_models(
         self,

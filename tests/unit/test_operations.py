@@ -8,7 +8,7 @@ from typing import Annotated, Any, Literal
 from unittest.mock import Mock
 
 import pytest
-from pydantic import AliasChoices, ValidationError
+from pydantic import AliasChoices, Field, ValidationError, field_validator, model_validator
 from shotgun_api3.shotgun import Shotgun
 
 from sg_model import Mapped, SGModel, SGModelError, batch, mapped_field
@@ -355,3 +355,78 @@ def test_create_preserves_subclass_instance_for_parent_declared_link(sg: Mock) -
     assert shot.project is studio_project
     assert isinstance(shot.project, StudioProject)
     assert shot.project.studio_code == "BBB"
+
+
+def test_find_validates_linked_entities_before_parent_validators_run(sg: Mock) -> None:
+    seen_project_names: list[str] = []
+
+    class ValidatedProject(SGModel, entity_type="Project"):
+        """A Project whose name is normalized during validation."""
+
+        name: str
+
+        @field_validator("name")
+        @classmethod
+        def normalize_name(cls, value: str) -> str:
+            return value.strip().upper()
+
+    class ValidatedShot(SGModel, entity_type="Shot"):
+        """A Shot linked to a ValidatedProject."""
+
+        code: str
+        project: ValidatedProject | None = None
+
+    class ValidatedTask(SGModel, entity_type="Task"):
+        """A Task whose validator inspects its linked Shot's Project."""
+
+        content: str
+        entity: ValidatedShot | None = None
+
+        @model_validator(mode="after")
+        def check_project_name(self) -> "ValidatedTask":
+            assert self.entity is not None
+            assert self.entity.project is not None
+            seen_project_names.append(self.entity.project.name)
+            return self
+
+    sg.find.side_effect = [
+        [{"type": "Task", "id": 1, "content": "anim", "entity": {"type": "Shot", "id": 2, "name": "SH010"}}],
+        [{"type": "Shot", "id": 2, "code": "SH010", "project": {"type": "Project", "id": 3, "name": "  bbb  "}}],
+        [{"type": "Project", "id": 3, "name": "  bbb  "}],
+    ]
+
+    tasks = ValidatedTask.find(sg)
+
+    assert len(tasks) == 1
+    assert seen_project_names == ["BBB"]
+
+
+def test_find_resolves_circular_links_before_validators_run(sg: Mock) -> None:
+    class CircularProject(SGModel, entity_type="Project"):
+        """A Project with a circular link to CircularUser."""
+
+        name: str
+        users: list["CircularUser"] = Field(default_factory=list)
+
+        @model_validator(mode="after")
+        def check_users_are_models(self) -> "CircularProject":
+            for user in self.users:
+                assert isinstance(user, CircularUser)
+                assert all(isinstance(project, CircularProject) for project in user.projects)
+            return self
+
+    class CircularUser(SGModel, entity_type="HumanUser"):
+        """A HumanUser linking back to CircularProject."""
+
+        name: str
+        projects: list[CircularProject] = Field(default_factory=list)
+
+    sg.find.side_effect = [
+        [{"type": "Project", "id": 1, "name": "Demo", "users": [{"type": "HumanUser", "id": 2, "name": "Alice"}]}],
+        [{"type": "HumanUser", "id": 2, "name": "Alice", "projects": [{"type": "Project", "id": 1, "name": "Demo"}]}],
+    ]
+
+    projects = CircularProject.find(sg)
+
+    assert len(projects) == 1
+    assert projects[0].users[0].projects == [projects[0]]
