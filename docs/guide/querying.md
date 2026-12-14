@@ -35,9 +35,9 @@ Use an `AsyncShotgun` connection from `sg-utils` and await {meth}`~sg_model.SGMo
 ```python
 from sg_utils import AsyncShotgun
 
-async with AsyncShotgun("https://yourstudio.shotgrid.autodesk.com", script_name="my_tool", api_key="...") as sg:
-    shots = await Shot.find_async(sg, [["sg_status_list", "is", "ip"]], limit=10)
-    shot = await Shot.find_one_async(sg, [["code", "is", "SH010"]])
+sg = AsyncShotgun("https://yourstudio.shotgrid.autodesk.com", script_name="my_tool", api_key="...")
+shots = await Shot.find_async(sg, [["sg_status_list", "is", "ip"]], limit=10)
+shot = await Shot.find_one_async(sg, [["code", "is", "SH010"]])
 ```
 
 ### Expression filters

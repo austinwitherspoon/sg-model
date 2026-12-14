@@ -142,12 +142,15 @@ The same operations are available with an `AsyncShotgun` connection from `sg-uti
 from sg_utils import AsyncShotgun
 from sg_model import batch_async
 
-async with AsyncShotgun("https://yourstudio.shotgrid.autodesk.com", script_name="my_tool", api_key="...") as sg:
-    shots = await Shot.find_async(sg, [["sg_status_list", "is", "ip"]])
-    shot = Shot(code="SH020", project=project)
-    await shot.create_async(sg)
-    shot.sg_status_list = "fin"
-    await batch_async(sg, update=[shot])
+sg = AsyncShotgun("https://yourstudio.shotgrid.autodesk.com", script_name="my_tool", api_key="...")
+
+shots = await Shot.find_async(sg, [["sg_status_list", "is", "ip"]])
+
+shot = Shot(code="SH020", project=project)
+await shot.create_async(sg)
+
+shot.sg_status_list = "fin"
+await batch_async(sg, update=[shot])
 ```
 
 `find_one_async`, `update_async`, `delete_async`, and `revive_async` mirror their synchronous counterparts too.
