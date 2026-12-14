@@ -34,7 +34,7 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
-    "fake-sg",
+    "fake-sg==0.7.0",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
     "ruff>=0.17.7",
@@ -48,9 +48,6 @@ docs = [
 
 [tool.uv]
 default-groups = ["dev", "docs"]
-
-[tool.uv.sources]
-fake-sg = { path = "../fake-sg", editable = true }
 
 # --- Ruff ---------------------------------------------------------------------
 

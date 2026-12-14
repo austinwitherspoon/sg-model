@@ -34,35 +34,34 @@ optional (`int | None = None`).
 
 ## Connect to Shotgun
 
-Create a {class}`~sg_model.Session` with your site URL and API script credentials:
+sg-model uses the official `shotgun_api3` client. Create a connection with your site URL and API script credentials:
 
 ```python
-from sg_model import Session
+from shotgun_api3 import Shotgun
 
-session = Session(
-    "https://yourstudio.shotgrid.autodesk.com",
-    script_name="my_tool",
-    api_key="...",
-)
+sg = Shotgun("https://yourstudio.shotgrid.autodesk.com", script_name="my_tool", api_key="...")
 ```
 
 ## Read some data
 
 ```python
-data = session.connection.find_one(
-    "Shot",
-    [["code", "is", "SH010"]],
-    ["code", "description", "sg_cut_in", "sg_cut_out"],
-)
-shot = Shot.model_validate(data)
+shot = Shot.find_one(sg, [["code", "is", "SH010"]])
 print(shot.code, shot.sg_cut_in)
 ```
 
-`Shot.model_validate` checks that the data from Shotgun matches the types you declared, and raises a clear
-`pydantic.ValidationError` if it doesn't.
+Only the fields declared on `Shot` are requested, and the data is checked against the types you declared. A
+`pydantic.ValidationError` is raised if it doesn't match.
+
+## Make changes
+
+```python
+shot.sg_cut_out = 1100
+shot.update(sg)  # sends only the changed field
+```
 
 ## Next steps
 
 - {doc}`guide/models`: everything about defining models.
-- {doc}`guide/sessions`: the ways to connect.
+- {doc}`guide/querying`: filters and linked entities.
+- {doc}`guide/saving`: creating, updating, deleting, and batches.
 - {doc}`guide/testing`: test your code without a real Shotgun site.

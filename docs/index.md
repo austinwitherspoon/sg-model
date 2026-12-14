@@ -16,12 +16,15 @@ class Shot(SGModel, entity_type="Shot"):
     sg_status_list: str | None = None
     sg_cut_in: int | None = None
     sg_cut_out: int | None = None
+
+
+shot = Shot.find_one(sg, [["code", "is", "SH010"]])
+shot.sg_status_list = "fin"
+shot.update(sg)
 ```
 
 :::{note}
-sg-model is in early development. Querying, creating, updating, and deleting entities through a
-{class}`~sg_model.Session` are being built now. Until then, {attr}`Session.connection <sg_model.Session.connection>`
-gives you the underlying `shotgun_api3` connection.
+sg-model is in early development, and the API may change before the first release.
 :::
 
 ```{toctree}

@@ -3,12 +3,12 @@
 Build locally with ``uv run sphinx-build -W -b html docs docs/_build/html``.
 """
 
-from importlib.metadata import version as _package_version
+from importlib.metadata import version as get_package_version
 
 project = "sg-model"
 author = "Austin Witherspoon"
 copyright = "2026, Austin Witherspoon"
-release = _package_version("sg-model")
+release = get_package_version("sg-model")
 version = ".".join(release.split(".")[:2])
 
 extensions = [
