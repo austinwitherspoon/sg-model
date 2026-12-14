@@ -1,0 +1,14 @@
+name: Docs
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  docs:
+    uses: austinwitherspoon/sg-tools/.github/workflows/docs.yml@main # zizmor: ignore[unpinned-uses]

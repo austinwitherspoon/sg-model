@@ -79,6 +79,7 @@ The hooks:
 - **zizmor:** security checks for GitHub Actions workflows. Pin every action to a full commit hash with a version
   comment (`uses: actions/checkout@<sha> # v7.0.1`), use `persist-credentials: false` on checkouts, and reference
   workflows in this repo with `$/` (not `./`). Dependabot updates the pinned hashes weekly.
+  The shared workflows owned in `sg-tools` intentionally use `@main` so both projects use the latest strategy.
 - **pre-commit-hooks:** whitespace, end-of-file, LF line endings (also enforced by `.gitattributes`), valid
   YAML/TOML, merge conflict markers, large files, private keys, leftover debugger calls, and test file naming.
 
@@ -178,8 +179,8 @@ reproduces the bug.
 - Run against [fake-sg](https://github.com/austinwitherspoon/fake-sg), a local Shotgun server that the real
   `shotgun_api3` client talks to over HTTP. Use the `sg` fixture in `tests/integration/conftest.py`:
   each test gets its own fresh, empty site with Shotgun's standard schema. Don't use `mockgun`.
-- Tests that need a real Shotgun site are marked `@pytest.mark.live` and are skipped unless the `SG_TEST_URL`,
-  `SG_TEST_SCRIPT_NAME`, and `SG_TEST_API_KEY` environment variables are set. Live tests must only touch a dedicated
+- Tests that need a real Shotgun site are marked `@pytest.mark.integration` and are skipped unless the `SG_URL`,
+  `SG_SCRIPT_NAME`, and `SG_API_KEY` environment variables are set. Live tests must only touch a dedicated
   test project and must clean up everything they create. Never commit credentials.
 
 ## Documentation (`docs/`)
@@ -199,6 +200,10 @@ The docs should let a new developer go from zero to productive without reading t
 
 Whenever you add or change public behavior, update the relevant docs page and examples in the same change. The docs
 build must pass with `-W` (warnings are errors).
+
+Add noteworthy downstream-facing features, fixes, compatibility changes, and breaking changes to the Unreleased
+section of `docs/changelog.md`. Skip internal-only changes and minor maintenance that does not affect users. Use
+`### Added`, `### Changed`, `### Fixed`, or `### Removed` headings and clear, concise bullet points.
 
 ## Dependencies
 

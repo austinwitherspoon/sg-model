@@ -1,64 +1,17 @@
-# Lint, type check, test on every supported Python version, and build the docs.
 name: CI
 
 on:
   push:
     branches: [main]
   pull_request:
-  # Lets the release workflow run these same checks before publishing.
-  workflow_call:
 
 permissions:
   contents: read
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  lint:
-    name: Pre-commit (lint, format, type check)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      - name: Install dependencies
-        run: uv sync --locked
-      - name: Run pre-commit hooks
-        # The same hooks as .pre-commit-config.yaml: ruff, ty, typos, uv-lock, zizmor, and file checks.
-        run: uvx --python 3.11 pre-commit run --all-files --show-diff-on-failure --color=always
-
-  test:
-    name: Test (Python ${{ matrix.python-version }})
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          python-version: ${{ matrix.python-version }}
-      - name: Install dependencies
-        run: uv sync --locked
-      - name: Run tests
-        # Coverage must stay at or above 90% (see pyproject.toml). Live Shotgun tests are skipped.
-        run: uv run pytest
-
-  docs:
-    name: Docs
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      - name: Install dependencies
-        run: uv sync --locked
-      - name: Build docs (warnings are errors)
-        run: uv run sphinx-build -W --keep-going -b html docs docs/_build/html
+  ci:
+    uses: austinwitherspoon/sg-tools/.github/workflows/ci.yml@main # zizmor: ignore[unpinned-uses]
+    secrets:
+      SG_URL: ${{ secrets.SG_URL }}
+      SG_SCRIPT_NAME: ${{ secrets.SG_SCRIPT_NAME }}
+      SG_API_KEY: ${{ secrets.SG_API_KEY }}

@@ -25,6 +25,7 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Typing :: Typed",
 ]
 
@@ -103,7 +104,7 @@ addopts = [
     "--cov-fail-under=90",
 ]
 markers = [
-    "live: tests that talk to a real Shotgun site (needs SG_TEST_URL, SG_TEST_SCRIPT_NAME, SG_TEST_API_KEY)",
+    "integration: tests that talk to a real Shotgun site (needs SG_URL, SG_SCRIPT_NAME, SG_API_KEY)",
 ]
 
 [tool.coverage.run]

@@ -9,6 +9,8 @@ project = "sg-model"
 author = "Austin Witherspoon"
 copyright = "2026, Austin Witherspoon"
 release = get_package_version("sg-model")
+if release == "0.0.0":
+    release = "development"
 version = ".".join(release.split(".")[:2])
 
 extensions = [
