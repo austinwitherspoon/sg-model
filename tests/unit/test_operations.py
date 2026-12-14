@@ -8,10 +8,11 @@ from typing import Annotated, Literal
 from unittest.mock import Mock
 
 import pytest
-from pydantic import ValidationError
+from pydantic import AliasChoices, ValidationError
 from shotgun_api3.shotgun import Shotgun
 
-from sg_model import SGModel, SGModelError, batch
+from sg_model import Mapped, SGModel, SGModelError, batch, mapped_field
+from sg_model import _entity_loader as entity_loader_module
 
 
 class Project(SGModel, entity_type="Project"):
@@ -177,6 +178,48 @@ def test_find_resolves_forward_references_for_models_defined_inside_a_function(s
 
     assert len(shots) == 1
     assert shots[0].project == LocalProject(id=10, name="Demo")
+
+
+def test_find_and_create_validate_aliased_fields_by_field_name(sg: Mock) -> None:
+    class AliasedShot(SGModel, entity_type="Shot"):
+        """A Shot whose Shotgun ``code`` field is aliased as ``label``."""
+
+        code: Mapped[str] = mapped_field(alias="label")
+
+    sg.find.return_value = [{"type": "Shot", "id": 1, "code": "SH010"}]
+    found_shots = AliasedShot.find(sg)
+    assert len(found_shots) == 1
+    assert found_shots[0].id == 1
+    assert found_shots[0].code == "SH010"
+
+    shot = AliasedShot.model_validate({"label": "SH020"})
+    sg.create.return_value = {"type": "Shot", "id": 2, "code": "SH020"}
+    shot.create(sg)
+    assert shot.id == 2
+    assert shot.code == "SH020"
+
+
+def test_find_validates_aliased_fields_with_legacy_pydantic_fallback(
+    sg: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class AliasedShot(SGModel, entity_type="Shot"):
+        """A Shot with both a string alias and AliasChoices."""
+
+        code: Mapped[str] = mapped_field(alias="label")
+        description: Mapped[str | None] = mapped_field(
+            default=None,
+            validation_alias=AliasChoices("desc", "summary"),
+        )
+
+    monkeypatch.setattr(entity_loader_module, "_VALIDATE_PYTHON_SUPPORTS_BY_NAME", False)
+    sg.find.return_value = [{"type": "Shot", "id": 1, "code": "SH010", "description": "Opening shot"}]
+
+    found_shots = AliasedShot.find(sg)
+
+    assert len(found_shots) == 1
+    assert found_shots[0].code == "SH010"
+    assert found_shots[0].description == "Opening shot"
 
 
 def test_delete_raises_when_shotgun_does_not_delete_the_entity(sg: Mock) -> None:

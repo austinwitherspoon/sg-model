@@ -270,6 +270,10 @@ def mapped_field(*, default: T, **kwargs: Any) -> Mapped[T]: ...
 def mapped_field(*, default_factory: Callable[[], T], **kwargs: Any) -> Mapped[T]: ...
 
 
+@overload
+def mapped_field(**kwargs: Any) -> Mapped[Any]: ...
+
+
 def mapped_field(*, default: Any = ..., default_factory: Callable[[], Any] | None = None, **kwargs: Any) -> Mapped[Any]:
     """Define a default for a :class:`Mapped` field using Pydantic's ``Field``.
 

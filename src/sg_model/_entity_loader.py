@@ -13,9 +13,12 @@ Hydration happens in three steps:
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any, TypeVar
 
+from pydantic import AliasChoices
+from pydantic_core import SchemaValidator
 from shotgun_api3.shotgun import Shotgun
 
 from sg_model._shotgun_links import (
@@ -29,6 +32,44 @@ if TYPE_CHECKING:
     from sg_model.model import SGModel
 
 ModelType = TypeVar("ModelType", bound="SGModel")
+
+# Pydantic 2.11+ added ``by_name`` / ``by_alias`` to ``SchemaValidator.validate_python``; older supported 2.x
+# versions validate aliased fields only by their validation alias unless remapped.
+_VALIDATE_PYTHON_SUPPORTS_BY_NAME = "by_name" in inspect.signature(SchemaValidator.validate_python).parameters
+
+
+def _remap_field_names_for_legacy_pydantic(
+    model_class: type[SGModel],
+    field_values: dict[str, Any],
+) -> dict[str, Any]:
+    """Map Python field names to each field's validation alias for Pydantic versions without ``by_name``."""
+    remapped: dict[str, Any] = {}
+    for field_name, field_value in field_values.items():
+        field_info = model_class.model_fields[field_name]
+        alias = field_info.validation_alias if field_info.validation_alias is not None else field_info.alias
+        if isinstance(alias, str):
+            remapped[alias] = field_value
+        elif isinstance(alias, AliasChoices):
+            first_str_alias = next((choice for choice in alias.choices if isinstance(choice, str)), field_name)
+            remapped[first_str_alias] = field_value
+        else:
+            remapped[field_name] = field_value
+    return remapped
+
+
+def _validate_model_in_place(model_instance: SGModel, field_values: dict[str, Any]) -> None:
+    """Validate ``field_values`` (keyed by Python field name) into ``model_instance`` in place."""
+    model_class = type(model_instance)
+    if _VALIDATE_PYTHON_SUPPORTS_BY_NAME:
+        model_class.__pydantic_validator__.validate_python(
+            field_values,
+            self_instance=model_instance,
+            by_name=True,
+            by_alias=False,
+        )
+    else:
+        remapped_values = _remap_field_names_for_legacy_pydantic(model_class, field_values)
+        model_class.__pydantic_validator__.validate_python(remapped_values, self_instance=model_instance)
 
 
 class EntityLoader:
@@ -192,7 +233,7 @@ class EntityLoader:
             }
             # Validate into ``self_instance`` so every other model that links to this object keeps pointing at the
             # exact same Python instance.
-            model_class.__pydantic_validator__.validate_python(field_values_with_models, self_instance=model_instance)
+            _validate_model_in_place(model_instance, field_values_with_models)
             model_instance._remember_saved_state()
 
         self._raw_field_values_waiting_for_validation.clear()
