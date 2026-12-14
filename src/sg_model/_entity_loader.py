@@ -267,11 +267,14 @@ class EntityLoader:
             partial_fields = self._partial_update_fields_by_key.get(entity_cache_key)
             if partial_fields is not None:
                 # ``validate_python(..., self_instance=...)`` resets PrivateAttrs and marks every validated key as set.
-                # Preserve prior known-saved state and ``model_fields_set`` so unsent defaults stay unknown.
+                # Preserve prior known-saved state, unset default baselines, and ``model_fields_set`` so unsent
+                # defaults stay unknown and later in-place mutations are still detected.
                 previous_saved_data = dict(model_instance._last_saved_shotgun_data)
+                previous_initial_defaults = dict(model_instance._initial_default_field_values)
                 previous_fields_set = set(model_instance.model_fields_set)
                 _validate_model_in_place(model_instance, resolved_field_values_by_key[entity_cache_key])
                 model_instance._last_saved_shotgun_data = previous_saved_data
+                model_instance._initial_default_field_values = previous_initial_defaults
                 model_instance.__pydantic_fields_set__ = previous_fields_set | partial_fields
             else:
                 # Validate into ``self_instance`` so every other model that links to this object keeps pointing at the

@@ -10,6 +10,7 @@ Example:
     'Shot'
 """
 
+import copy
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, ClassVar
 
@@ -78,6 +79,17 @@ class SGModel(BaseModel, metaclass=_FilterModelMetaclass):
 
     _last_saved_shotgun_data: dict[str, Any] = PrivateAttr(default_factory=dict)
     """Snapshot of the field values known to match Shotgun (empty if never synced)."""
+
+    _initial_default_field_values: dict[str, Any] = PrivateAttr(default_factory=dict)
+    """Initial values of unset default fields, used to detect in-place mutations on manually constructed models."""
+
+    def model_post_init(self, context: Any, /) -> None:
+        """Snapshot initial values of fields that were not explicitly set so in-place mutations are detected."""
+        self._initial_default_field_values = {
+            field_name: copy.deepcopy(getattr(self, field_name))
+            for field_name in self._get_shotgun_field_names()
+            if field_name not in self.model_fields_set
+        }
 
     def __init_subclass__(
         cls,
@@ -397,10 +409,14 @@ class SGModel(BaseModel, metaclass=_FilterModelMetaclass):
         }
 
     def _field_has_unsaved_change(self, field_name: str, current_shotgun_value: Any) -> bool:
-        """Return ``True`` if ``field_name`` differs from its known saved state or was explicitly set."""
+        """Return ``True`` if ``field_name`` differs from its known saved state, was set, or was mutated in place."""
         if field_name in self._last_saved_shotgun_data:
             return bool(current_shotgun_value != self._last_saved_shotgun_data[field_name])
-        return field_name in self.model_fields_set
+        if field_name in self.model_fields_set:
+            return True
+        return field_name in self._initial_default_field_values and bool(
+            getattr(self, field_name) != self._initial_default_field_values[field_name]
+        )
 
     def _remember_saved_state(self, field_names: Iterable[str] | None = None) -> None:
         """Save a snapshot of field values known to match Shotgun so future :meth:`update` calls detect changes.
@@ -412,8 +428,10 @@ class SGModel(BaseModel, metaclass=_FilterModelMetaclass):
         all_shotgun_values = self._convert_all_fields_to_shotgun_data()
         if field_names is None:
             self._last_saved_shotgun_data = all_shotgun_values
+            self._initial_default_field_values.clear()
             return
 
         for field_name in field_names:
             if field_name in all_shotgun_values:
                 self._last_saved_shotgun_data[field_name] = all_shotgun_values[field_name]
+                self._initial_default_field_values.pop(field_name, None)

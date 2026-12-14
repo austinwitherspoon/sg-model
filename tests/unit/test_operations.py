@@ -461,3 +461,39 @@ def test_partial_update_does_not_snapshot_unsent_defaults_as_saved(sg: Mock) -> 
     # Once confirmed by Shotgun, calling update again sends nothing.
     shot.update(sg)
     assert sg.update.call_count == 2
+
+
+def test_update_tracks_in_place_mutations_to_mutable_defaults_on_manual_models(sg: Mock) -> None:
+    class HumanUser(SGModel, entity_type="HumanUser"):
+        """A HumanUser."""
+
+        name: str
+
+    class ProjectWithUsers(SGModel, entity_type="Project"):
+        """A Project with a mutable default users list."""
+
+        name: str
+        users: list[HumanUser] = Field(default_factory=list)
+
+    alice = HumanUser(id=2, name="Alice")
+    bob = HumanUser(id=3, name="Bob")
+    project = ProjectWithUsers(id=1, name="P")
+    project.users.append(alice)
+
+    sg.update.side_effect = [
+        {"type": "Project", "id": 1, "name": "P", "users": [{"type": "HumanUser", "id": 2, "name": "Alice"}]},
+        {"type": "Project", "id": 1, "name": "P2"},
+        {"type": "Project", "id": 1, "users": [{"type": "HumanUser", "id": 3, "name": "Bob"}]},
+    ]
+
+    project.update(sg)
+    sg.update.assert_called_once_with("Project", 1, {"name": "P", "users": [{"type": "HumanUser", "id": 2}]})
+
+    # Also verify in-place mutation to an unsent mutable default after an earlier partial update.
+    other_project = ProjectWithUsers(id=1, name="P2")
+    other_project.update(sg)
+    assert sg.update.call_args.args == ("Project", 1, {"name": "P2"})
+
+    other_project.users.append(bob)
+    other_project.update(sg)
+    assert sg.update.call_args.args == ("Project", 1, {"users": [{"type": "HumanUser", "id": 3}]})
