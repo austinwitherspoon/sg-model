@@ -4,6 +4,8 @@ All notable downstream changes to sg-model are listed here.
 
 ## Unreleased
 
+## 0.1.0 - 2026-12-14
+
 ### Added
 
 - Async query, save, delete, revive, and batch operations using `sg-utils` 0.2.0 or later's `AsyncShotgun` client.
