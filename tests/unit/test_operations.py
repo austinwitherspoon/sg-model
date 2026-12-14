@@ -156,6 +156,29 @@ def test_find_handles_literal_and_annotated_string_metadata(sg: Mock) -> None:
     assert shots[0].project == Project(id=10, name="Demo")
 
 
+def test_find_resolves_forward_references_for_models_defined_inside_a_function(sg: Mock) -> None:
+    class LocalShot(SGModel, entity_type="Shot"):
+        """A function-scoped model referencing a class defined later in the same function."""
+
+        code: str
+        project: "LocalProject | None" = None
+
+    class LocalProject(SGModel, entity_type="Project"):
+        """A function-scoped linked model defined after LocalShot."""
+
+        name: str
+
+    sg.find.side_effect = [
+        [{"type": "Shot", "id": 1, "code": "SH010", "project": {"type": "Project", "id": 10, "name": "Demo"}}],
+        [{"type": "Project", "id": 10, "name": "Demo"}],
+    ]
+
+    shots = LocalShot.find(sg)
+
+    assert len(shots) == 1
+    assert shots[0].project == LocalProject(id=10, name="Demo")
+
+
 def test_delete_raises_when_shotgun_does_not_delete_the_entity(sg: Mock) -> None:
     sg.delete.return_value = False
 

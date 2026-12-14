@@ -13,6 +13,7 @@ This module handles:
 
 from __future__ import annotations
 
+import os
 import sys
 from functools import cache
 from typing import TYPE_CHECKING, Annotated, Any, ForwardRef, Literal, get_args, get_origin
@@ -21,6 +22,31 @@ from sg_model.exceptions import SGModelError
 
 if TYPE_CHECKING:
     from sg_model.model import SGModel
+
+_PACKAGE_DIR = os.path.normcase(os.path.dirname(os.path.abspath(__file__)))
+
+
+def _find_caller_locals_outside_package() -> dict[str, Any]:
+    """Return the local namespace of the first call frame outside the ``sg_model`` package."""
+    frame = sys._getframe(1)
+    while frame is not None:
+        frame_dir = os.path.normcase(os.path.dirname(os.path.abspath(frame.f_code.co_filename)))
+        if frame_dir != _PACKAGE_DIR:
+            return dict(frame.f_locals)
+        frame = frame.f_back
+    return {}
+
+
+def _rebuild_incomplete_model(model_class: type[SGModel], caller_locals: dict[str, Any]) -> None:
+    """Rebuild ``model_class`` using the caller's local namespace if it still has unresolved forward references."""
+    if model_class.__pydantic_complete__:
+        return
+
+    type.__setattr__(model_class, "_sg_filter_ready", False)
+    try:
+        model_class.model_rebuild(_types_namespace=caller_locals)
+    finally:
+        type.__setattr__(model_class, "_sg_filter_ready", True)
 
 
 @cache
@@ -35,12 +61,15 @@ def find_linked_model_classes_by_field(model_class: type[SGModel]) -> dict[str, 
     Returns:
         A dictionary mapping each link field name to the list of ``SGModel`` subclasses it can hold.
     """
+    caller_locals = _find_caller_locals_outside_package()
+    _rebuild_incomplete_model(model_class, caller_locals)
+
     # Type annotations can refer to models by string name, such as ``list["HumanUser"]``, when that model is defined
-    # later in the file. We look up string names in the module where ``model_class`` was defined, plus any local
-    # variables Pydantic saved when the model was defined inside a function.
+    # later in the file or function. We look up string names in the module where ``model_class`` was defined, any local
+    # variables Pydantic saved at class definition time, and the caller's local namespace.
     module_globals = vars(sys.modules[model_class.__module__])
     parent_local_namespace = model_class.__pydantic_parent_namespace__ or {}
-    type_lookup_namespace = {**module_globals, **parent_local_namespace}
+    type_lookup_namespace = {**module_globals, **parent_local_namespace, **caller_locals}
 
     linked_model_classes_by_field: dict[str, list[type[SGModel]]] = {}
     for field_name, field_info in model_class.model_fields.items():
