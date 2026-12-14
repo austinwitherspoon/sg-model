@@ -1377,7 +1377,7 @@ docs = [
 [package.metadata]
 requires-dist = [
     { name = "pydantic", specifier = ">=2.7" },
-    { name = "sg-utils", specifier = ">=0.1.0" },
+    { name = "sg-utils", specifier = ">=0.2.0" },
     { name = "shotgun-api3", specifier = ">=3.5" },
     { name = "typing-extensions", specifier = ">=4.7" },
 ]
@@ -1398,16 +1398,16 @@ docs = [
 
 [[package]]
 name = "sg-utils"
-version = "0.1.0"
+version = "0.2.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "httpx2", version = "2.14.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "httpx2", version = "2.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "shotgun-api3" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/7f/02/755bcd3b194f3f244772d2e64c799609d2395a83cd0d35d8a426dd157d20/sg_utils-0.1.0.tar.gz", hash = "sha256:bfc000c5de3167741642bce6ef745e4b333d27252314a6dee3baa62b10b4e90d", size = 50659, upload-time = "2026-12-14T23:01:06.238Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/9e/b2/26fb355f5243d5ed33f07511f3d74f7b599e28cab270577c4fe640edf0e0/sg_utils-0.2.0.tar.gz", hash = "sha256:f0ce67f912ddbac755b3a1f00a0f3816735726e37b8d7725083f2ba1e1979540", size = 50657, upload-time = "2026-12-14T23:28:13.88Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/b9/82/8fc37b10d9c07d0abcb87dadffbf8ca1e59c61afee482eeecc48811563a2/sg_utils-0.1.0-py3-none-any.whl", hash = "sha256:8f1e153ce21e37ec107ced75aa68c5bf3e41c75907d9086522c4aca4cec70f30", size = 51787, upload-time = "2026-12-14T23:01:05.211Z" },
+    { url = "https://files.pythonhosted.org/packages/9e/44/32cb65875c770da7ea5fe9d9fcd09b40633c58327dea208f256a88632c98/sg_utils-0.2.0-py3-none-any.whl", hash = "sha256:42e1c92d8478c3234f75c8753c8a24723d3eb543111e404d65aaedaccfafd7fc", size = 51780, upload-time = "2026-12-14T23:28:12.882Z" },
 ]
 
 [[package]]

@@ -2,7 +2,7 @@
 
 Models are saved with instance methods that take a `shotgun_api3` connection as their first argument.
 
-For an `sg_tools.AsyncShotgun` connection, use `await shot.create_async(sg)`, `await shot.update_async(sg)`,
+For an `sg_utils.AsyncShotgun` connection, use `await shot.create_async(sg)`, `await shot.update_async(sg)`,
 `await shot.delete_async(sg)`, and `await shot.revive_async(sg)` instead. They have the same behavior and validation.
 
 ## Create

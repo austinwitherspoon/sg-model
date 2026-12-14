@@ -23,7 +23,7 @@ from pydantic import (
     model_serializer,
     model_validator,
 )
-from sg_tools import AsyncShotgun
+from sg_utils import AsyncShotgun
 from shotgun_api3.shotgun import Shotgun
 from typing_extensions import Self
 

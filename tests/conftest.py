@@ -5,7 +5,7 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
-from sg_tools import AsyncShotgun
+from sg_utils import AsyncShotgun
 from shotgun_api3.shotgun import Shotgun
 
 from sg_model import SGModel, batch_async

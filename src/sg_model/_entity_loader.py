@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any, Generic, TypeVar
 
 from pydantic import AliasChoices
 from pydantic_core import SchemaValidator
-from sg_tools import AsyncShotgun
+from sg_utils import AsyncShotgun
 from shotgun_api3.shotgun import Shotgun
 
 from sg_model._shotgun_links import (

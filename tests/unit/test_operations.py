@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 from pydantic import AliasChoices, Field, ValidationError, field_validator, model_validator
-from sg_tools import AsyncShotgun
+from sg_utils import AsyncShotgun
 from shotgun_api3.shotgun import Shotgun
 
 from sg_model import Mapped, SGModel, SGModelError, batch, mapped_field

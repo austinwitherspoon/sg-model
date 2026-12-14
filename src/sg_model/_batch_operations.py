@@ -8,7 +8,7 @@ Example:
 from collections.abc import Sequence
 from typing import Any
 
-from sg_tools import AsyncShotgun
+from sg_utils import AsyncShotgun
 from shotgun_api3.shotgun import Shotgun
 
 from sg_model._entity_loader import apply_shotgun_results_to_models, apply_shotgun_results_to_models_async

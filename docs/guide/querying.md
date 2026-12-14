@@ -33,7 +33,7 @@ Use an `AsyncShotgun` connection from `sg-utils` and await {meth}`~sg_model.SGMo
 {meth}`~sg_model.SGModel.find_one_async`. Filters, ordering, limits, and linked entity loading work the same way:
 
 ```python
-from sg_tools import AsyncShotgun
+from sg_utils import AsyncShotgun
 
 async with AsyncShotgun("https://yourstudio.shotgrid.autodesk.com", script_name="my_tool", api_key="...") as sg:
     shots = await Shot.find_async(sg, [["sg_status_list", "is", "ip"]], limit=10)

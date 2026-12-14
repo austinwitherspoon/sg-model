@@ -2,7 +2,7 @@
 
 import asyncio
 
-from sg_tools import AsyncShotgun
+from sg_utils import AsyncShotgun
 
 from sg_model import SGModel, batch_async
 

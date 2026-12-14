@@ -139,7 +139,7 @@ batch(sg, create=[Shot(code="SH020", project=project)], update=[shot])
 The same operations are available with an `AsyncShotgun` connection from `sg-utils`:
 
 ```python
-from sg_tools import AsyncShotgun
+from sg_utils import AsyncShotgun
 from sg_model import batch_async
 
 async with AsyncShotgun("https://yourstudio.shotgrid.autodesk.com", script_name="my_tool", api_key="...") as sg:
