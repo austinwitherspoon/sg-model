@@ -8,9 +8,10 @@ Example:
 from collections.abc import Sequence
 from typing import Any
 
+from sg_utils import AsyncShotgun
 from shotgun_api3.shotgun import Shotgun
 
-from sg_model._entity_loader import apply_shotgun_results_to_models
+from sg_model._entity_loader import apply_shotgun_results_to_models, apply_shotgun_results_to_models_async
 from sg_model.exceptions import SGModelError
 from sg_model.model import SGModel
 
@@ -58,27 +59,12 @@ def batch(
         >>> new_shot.id  # doctest: +SKIP
         1235
     """
-    # Build and validate every request up front so mistakes are caught before any changes are sent to Shotgun.
-    create_batch_requests = [_build_create_batch_request(entity) for entity in create]
-
-    models_with_changes_to_update: list[SGModel] = []
-    update_batch_requests: list[dict[str, Any]] = []
-    for entity in update:
-        update_request = _build_update_batch_request(entity)
-        if update_request is not None:
-            models_with_changes_to_update.append(entity)
-            update_batch_requests.append(update_request)
-
-    delete_batch_requests = [_build_delete_batch_request(entity) for entity in delete]
-
-    for entity in revive:
-        entity._get_required_id("revive")
+    all_batch_requests, models_with_changes_to_update = _prepare_batch(create, update, delete, revive)
 
     # Revive entities first (one at a time, since Shotgun's batch API does not support revive).
     for entity in revive:
         entity.revive(sg)
 
-    all_batch_requests = create_batch_requests + update_batch_requests + delete_batch_requests
     if not all_batch_requests:
         return
 
@@ -93,7 +79,70 @@ def batch(
         partial_models=models_with_changes_to_update,
     )
 
-    delete_batch_results = batch_results[len(created_and_updated_models) :]
+    _check_deletes(delete, batch_results[len(created_and_updated_models) :])
+
+
+async def batch_async(
+    sg: AsyncShotgun,
+    *,
+    create: Sequence[SGModel] = (),
+    update: Sequence[SGModel] = (),
+    delete: Sequence[SGModel] = (),
+    revive: Sequence[SGModel] = (),
+) -> None:
+    """Save many entities asynchronously, with the same ordering and semantics as :func:`batch`.
+
+    Revives are sent individually before the batch and are not rolled back if it fails.
+
+    Args:
+        sg: The async Shotgun connection to use.
+        create: Models to create.
+        update: Models with changes to save.
+        delete: Models to move to trash.
+        revive: Deleted models to restore before the batch.
+
+    Raises:
+        SGModelError: If a model is invalid for its operation or a delete fails.
+
+    Example:
+        >>> await batch_async(sg, create=[new_shot], update=[changed_shot])  # doctest: +SKIP
+    """
+    requests, updated_models = _prepare_batch(create, update, delete, revive)
+    for entity in revive:
+        await entity.revive_async(sg)
+    if not requests:
+        return
+    results = await sg.batch(requests)
+    saved_models = [*create, *updated_models]
+    await apply_shotgun_results_to_models_async(
+        sg, list(zip(saved_models, results[: len(saved_models)], strict=True)), partial_models=updated_models
+    )
+    _check_deletes(delete, results[len(saved_models) :])
+
+
+def _prepare_batch(
+    create: Sequence[SGModel],
+    update: Sequence[SGModel],
+    delete: Sequence[SGModel],
+    revive: Sequence[SGModel],
+) -> tuple[list[dict[str, Any]], list[SGModel]]:
+    """Validate all operations and prepare requests before any network calls."""
+    create_requests = [_build_create_batch_request(entity) for entity in create]
+    updated_models: list[SGModel] = []
+    update_requests: list[dict[str, Any]] = []
+    for entity in update:
+        request = _build_update_batch_request(entity)
+        if request is not None:
+            updated_models.append(entity)
+            update_requests.append(request)
+    delete_requests = [_build_delete_batch_request(entity) for entity in delete]
+    for entity in revive:
+        entity._get_required_id("revive")
+    return create_requests + update_requests + delete_requests, updated_models
+
+
+def _check_deletes(delete: Sequence[SGModel], delete_batch_results: Sequence[Any]) -> None:
+    """Raise if any batch delete reported an already deleted entity."""
     already_deleted_models = [
         entity for entity, was_deleted in zip(delete, delete_batch_results, strict=True) if not was_deleted
     ]

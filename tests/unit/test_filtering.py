@@ -151,6 +151,7 @@ def test_inclusive_comparisons_use_equality_or_strict_comparison(operator: str, 
     }
 
 
+@pytest.mark.usefixtures("operation_mode")
 def test_find_and_find_one_convert_link_values_inside_expressions() -> None:
     sg = Mock(spec=Shotgun)
     sg.find.return_value = []
@@ -169,6 +170,7 @@ def test_find_and_find_one_convert_link_values_inside_expressions() -> None:
     assert all(call.args[1] == expected for call in sg.find.call_args_list)
 
 
+@pytest.mark.usefixtures("operation_mode")
 def test_find_accepts_expressions_among_raw_filters() -> None:
     sg = Mock(spec=Shotgun)
     sg.find.return_value = []
@@ -176,6 +178,7 @@ def test_find_accepts_expressions_among_raw_filters() -> None:
     assert sg.find.call_args.args[1] == [["sg_cut_in", "is", 1001], ["code", "is", "SH010"]]
 
 
+@pytest.mark.usefixtures("operation_mode")
 def test_unsaved_link_in_expression_raises() -> None:
     sg = Mock(spec=Shotgun)
     with pytest.raises(SGModelError, match="no id"):

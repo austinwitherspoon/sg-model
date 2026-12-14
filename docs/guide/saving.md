@@ -2,6 +2,9 @@
 
 Models are saved with instance methods that take a `shotgun_api3` connection as their first argument.
 
+For an `sg_utils.AsyncShotgun` connection, use `await shot.create_async(sg)`, `await shot.update_async(sg)`,
+`await shot.delete_async(sg)`, and `await shot.revive_async(sg)` instead. They have the same behavior and validation.
+
 ## Create
 
 ```python
@@ -63,6 +66,9 @@ old_shot.sg_status_list = "omt"
 batch(sg, create=[new_shot], update=[old_shot], delete=[unused_shot])
 print(new_shot.id)  # created models get their ids, just like with create()
 ```
+
+With an async connection, use `await batch_async(sg, create=[new_shot], update=[old_shot])` after importing
+`batch_async` from `sg_model`. It follows the same validation, ordering, and rollback rules.
 
 Every model is checked before anything is sent, so a mistake (like an unsaved link) raises before Shotgun is changed.
 Updates with nothing to send are skipped.

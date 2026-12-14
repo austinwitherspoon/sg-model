@@ -9,6 +9,8 @@ from shotgun_api3.shotgun import Shotgun
 
 from sg_model import Mapped, SGModel
 
+pytestmark = pytest.mark.usefixtures("operation_mode")
+
 
 class Project(SGModel, entity_type="Project"):
     """A Project linking to its users. Users link back to projects, creating a circular link."""

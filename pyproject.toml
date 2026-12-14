@@ -12,6 +12,7 @@ authors = [
 requires-python = ">=3.10"
 dependencies = [
     "pydantic>=2.7",
+    "sg-utils>=0.2.0",
     "shotgun-api3>=3.5",
     "typing-extensions>=4.7",
 ]

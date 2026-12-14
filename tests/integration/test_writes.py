@@ -9,6 +9,8 @@ from shotgun_api3.shotgun import Shotgun
 
 from sg_model import SGModel, SGModelError
 
+pytestmark = pytest.mark.usefixtures("operation_mode")
+
 
 class ApiUser(SGModel, entity_type="ApiUser"):
     """An API script user. Shotgun sets ``created_by`` to this when a script creates an entity."""
