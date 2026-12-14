@@ -4,7 +4,7 @@ The ``shotgun_api3.Shotgun`` connection is replaced with a mock so these tests c
 Shotgun and how it handles errors and replies.
 """
 
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from unittest.mock import Mock
 
 import pytest
@@ -95,6 +95,49 @@ def test_find_does_not_convert_links_to_entity_types_without_a_model(sg: Mock) -
         Task.find(sg)
 
     sg.find.assert_called_once()
+
+
+def test_find_rejects_mismatched_entity_type_for_id_only_model(sg: Mock) -> None:
+    class IdOnlyShot(SGModel, entity_type="Shot"):
+        """A Shot model with only the inherited ``id`` field."""
+
+    class TaskWithIdOnlyShot(SGModel, entity_type="Task"):
+        """A Task linking to an id-only Shot model."""
+
+        content: str
+        entity: IdOnlyShot | None = None
+
+    sg.find.return_value = [
+        {"type": "Task", "id": 1, "content": "model", "entity": {"type": "Asset", "id": 3, "name": "Bunny"}},
+    ]
+
+    with pytest.raises(ValidationError, match=r"Expected a Shot entity, got 'Asset'"):
+        TaskWithIdOnlyShot.find(sg)
+
+
+def test_find_retains_unmatched_link_dict_when_union_accepts_dict(sg: Mock) -> None:
+    class IdOnlyShot(SGModel, entity_type="Shot"):
+        """A Shot model with only the inherited ``id`` field."""
+
+    class FlexibleTask(SGModel, entity_type="Task"):
+        """A Task whose ``entity`` can be a Shot model or a raw Shotgun link dict."""
+
+        content: str
+        entity: IdOnlyShot | dict[str, Any] | None = None
+
+    asset_link = {"type": "Asset", "id": 3, "name": "Bunny"}
+    sg.find.side_effect = [
+        [
+            {"type": "Task", "id": 1, "content": "model", "entity": asset_link},
+            {"type": "Task", "id": 2, "content": "anim", "entity": {"type": "Shot", "id": 7, "name": "SH010"}},
+        ],
+        [{"type": "Shot", "id": 7}],
+    ]
+
+    tasks = FlexibleTask.find(sg)
+
+    assert tasks[0].entity == asset_link
+    assert tasks[1].entity == IdOnlyShot(id=7)
 
 
 def test_find_one_returns_none_without_loading_links_when_nothing_matches(sg: Mock) -> None:

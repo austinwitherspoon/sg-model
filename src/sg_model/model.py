@@ -10,7 +10,7 @@ Example:
     'Shot'
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any, ClassVar
 
 from pydantic import (
@@ -20,6 +20,7 @@ from pydantic import (
     SerializationInfo,
     SerializerFunctionWrapHandler,
     model_serializer,
+    model_validator,
 )
 from shotgun_api3.shotgun import Shotgun
 from typing_extensions import Self
@@ -123,6 +124,19 @@ class SGModel(BaseModel, metaclass=_FilterModelMetaclass):
         if type(self) is not type(other):
             return False
         return build_comparison_values_for_model(self) == build_comparison_values_for_model(other)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_mismatched_shotgun_entity_type(cls, value: Any) -> Any:
+        """Reject dictionaries whose Shotgun ``type`` does not match this model's entity type."""
+        if (
+            isinstance(value, Mapping)
+            and "type" not in cls.model_fields
+            and "type" in value
+            and value["type"] != cls.__entity_type__
+        ):
+            raise ValueError(f"Expected a {cls.__entity_type__} entity, got {value['type']!r}.")
+        return value
 
     @model_serializer(mode="wrap")
     def _serialize_model_with_shallow_links(
