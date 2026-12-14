@@ -39,9 +39,25 @@ print(shots[0]["sg_cut_in"])  # Typo in the key? You find out at runtime.
 With `sg-model`, the same thing is typed, validated, and autocompletes in your editor:
 
 ```python
-shots = session.find(Shot, Shot.project == project, Shot.sg_status_list == "ip")
+shots = Shot.find(sg, [["project", "is", project], ["sg_status_list", "is", "ip"]])
 print(shots[0].sg_cut_in)  # int | None
+print(shots[0].project.name)  # linked entities are loaded as models too
 ```
+
+For SQLAlchemy-style expressions, annotate fields with `Mapped` and combine conditions with `&` and `|`:
+
+```python
+from sg_model import Mapped, SGModel
+
+
+class Shot(SGModel):
+    code: Mapped[str]
+
+
+shots = Shot.find(sg, (Shot.code == "SH010") | (Shot.code == "SH020"))
+```
+
+Regular Shotgun filters remain available.
 
 ## Installation
 
@@ -79,39 +95,43 @@ are requested from the server, so queries stay fast.
 
 ### 2. Connect
 
-```python
-from sg_model import Session
+sg-model works with a normal `shotgun_api3` connection:
 
-session = Session(
-    "https://yourstudio.shotgrid.autodesk.com",
-    script_name="my_tool",
-    api_key="...",
-)
+```python
+from shotgun_api3 import Shotgun
+
+sg = Shotgun("https://yourstudio.shotgrid.autodesk.com", script_name="my_tool", api_key="...")
 ```
 
 ### 3. Query, create, update, and delete
 
 ```python
-# Find a single entity
-project = session.find_one(Project, Project.name == "Big Buck Bunny")
+from sg_model import batch
 
-# Find many, with filters
-shots = session.find(Shot, Shot.project == project, Shot.sg_status_list == "ip")
+# Find a single entity
+project = Project.find_one(sg, [["name", "is", "Big Buck Bunny"]])
+
+# Find many, with filters. Models can be used anywhere Shotgun expects an entity.
+shots = Shot.find(sg, [["project", "is", project], ["sg_status_list", "is", "ip"]])
 
 for shot in shots:
     print(shot.code, shot.sg_cut_in, shot.sg_cut_out)
 
 # Create
 shot = Shot(code="SH010", project=project, sg_cut_in=1001, sg_cut_out=1050)
-session.create(shot)
+shot.create(sg)
 print(shot.id)  # assigned by Shotgun
 
-# Update
+# Update (only the changed fields are sent)
 shot.sg_status_list = "fin"
-session.update(shot)
+shot.update(sg)
 
-# Delete
-session.delete(shot)
+# Delete, and bring it back
+shot.delete(sg)
+shot.revive(sg)
+
+# Many changes in one request
+batch(sg, create=[Shot(code="SH020", project=project)], update=[shot])
 ```
 
 ## Documentation
@@ -132,10 +152,10 @@ uv run ty check            # type check
 ```
 
 Install the [pre-commit](https://pre-commit.com/) hooks once per clone. They run ruff, ty, and a few other checks on
-every commit, the same as CI:
+every commit, the same as CI. The hooks need Python 3.11, separate from the project's Python 3.10 environment:
 
 ```bash
-uv tool install pre-commit
+uv tool install --python 3.11 pre-commit
 pre-commit install
 ```
 

@@ -1,5 +1,5 @@
-# Pre-commit hooks. Set up once with:   uvx pre-commit install
-# Run on everything with:                 uvx pre-commit run --all-files
+# Pre-commit hooks. Set up once with:   uv tool install --python 3.11 pre-commit && pre-commit install
+# Run on everything with:                 uvx --python 3.11 pre-commit run --all-files
 # CI runs the same hooks, so a commit that passes here passes the CI lint job.
 
 repos:

@@ -17,28 +17,28 @@ API script, `fake-sg`, with the key `secret`. Starting a server is fast, so each
 ```python
 import pytest
 from fake_sg import start_server
-
-from sg_model import Session
+from shotgun_api3 import Shotgun
 
 
 @pytest.fixture
-def session() -> Session:
+def sg() -> Shotgun:
     port = start_server()
-    return Session(f"http://127.0.0.1:{port}", script_name="fake-sg", api_key="secret")
+    return Shotgun(f"http://127.0.0.1:{port}", script_name="fake-sg", api_key="secret")
 ```
 
-Every test that uses `session` starts with an empty site, so tests don't affect each other:
+Every test that uses `sg` starts with an empty site, so tests don't affect each other:
 
 ```python
-from my_tools.models import Shot  # your sg-model models
+from my_tools.models import Project, Shot  # your sg-model models
 
 
-def test_shot_round_trip(session: Session) -> None:
-    project = session.connection.create("Project", {"name": "Test Project"})
-    session.connection.create("Shot", {"code": "SH010", "project": project})
+def test_shot_round_trip(sg: Shotgun) -> None:
+    project = Project(name="Test Project")
+    project.create(sg)
+    Shot(code="SH010", project=project).create(sg)
 
-    data = session.connection.find_one("Shot", [["code", "is", "SH010"]], ["code"])
-    assert Shot.model_validate(data).code == "SH010"
+    shot = Shot.find_one(sg, [["code", "is", "SH010"]])
+    assert shot.project.name == "Test Project"
 ```
 
 ## Using your studio's schema
