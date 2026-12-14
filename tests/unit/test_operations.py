@@ -102,6 +102,31 @@ def test_find_one_returns_none_without_loading_links_when_nothing_matches(sg: Mo
     sg.find.assert_called_once()
 
 
+def test_find_converts_models_inside_tuple_filter_values(sg: Mock) -> None:
+    sg.find.return_value = []
+    project_a = Project(id=1, name="Project A")
+    project_b = Project(id=2, name="Project B")
+
+    Shot.find(sg, [["project", "in", (project_a, project_b)]])
+
+    sg.find.assert_called_once_with(
+        "Shot",
+        [["project", "in", ({"type": "Project", "id": 1}, {"type": "Project", "id": 2})]],
+        ["code", "project"],
+        order=None,
+        limit=0,
+    )
+
+
+def test_find_raises_when_tuple_filter_contains_unsaved_model(sg: Mock) -> None:
+    unsaved_project = Project(name="Unsaved")
+
+    with pytest.raises(SGModelError, match=r"Project.*no id"):
+        Shot.find(sg, [["project", "in", (unsaved_project,)]])
+
+    sg.find.assert_not_called()
+
+
 def test_delete_raises_when_shotgun_does_not_delete_the_entity(sg: Mock) -> None:
     sg.delete.return_value = False
 

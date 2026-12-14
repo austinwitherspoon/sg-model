@@ -108,8 +108,8 @@ def _extract_model_classes_from_type_hint(
 def convert_to_shotgun_value(value: Any) -> Any:
     """Convert a Python value into the format ``shotgun_api3`` expects.
 
-    Any ``SGModel`` instance (including ones nested inside lists or dictionaries, such as query filters) is replaced
-    with a Shotgun link dictionary: ``{"type": ..., "id": ...}``.
+    Any ``SGModel`` instance (including ones nested inside lists, tuples, or dictionaries, such as query filters) is
+    replaced with a Shotgun link dictionary: ``{"type": ..., "id": ...}``.
 
     Args:
         value: A field value or filter value to convert.
@@ -139,6 +139,9 @@ def convert_to_shotgun_value(value: Any) -> Any:
 
     if isinstance(value, list):
         return [convert_to_shotgun_value(list_item) for list_item in value]
+
+    if isinstance(value, tuple):
+        return tuple(convert_to_shotgun_value(tuple_item) for tuple_item in value)
 
     if isinstance(value, dict):
         return {dict_key: convert_to_shotgun_value(dict_value) for dict_key, dict_value in value.items()}
