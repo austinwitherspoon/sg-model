@@ -11,7 +11,8 @@ Example:
 """
 
 import copy
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Coroutine, Iterable, Mapping, Sequence
+from contextvars import ContextVar
 from typing import Any, ClassVar
 
 from pydantic import (
@@ -30,9 +31,15 @@ from typing_extensions import Self
 from sg_model._entity_loader import EntityLoader, apply_shotgun_results_to_models, apply_shotgun_results_to_models_async
 from sg_model._model_comparison import build_comparison_values_for_model
 from sg_model._model_serialization import serialize_entity_with_shallow_links
-from sg_model._shotgun_links import convert_to_shotgun_value, find_linked_model_classes_by_field
+from sg_model._shotgun_links import (
+    _find_caller_locals_outside_package,
+    convert_to_shotgun_value,
+    find_linked_model_classes_by_field,
+)
 from sg_model.exceptions import SGModelError
 from sg_model.filtering import Filter, Mapped, _FilterModelMetaclass, mapped_field
+
+_query_caller_locals: ContextVar[dict[str, Any] | None] = ContextVar("_query_caller_locals", default=None)
 
 
 def _prepare_filters(filters: Sequence[list[Any] | dict[str, Any] | Filter] | Filter) -> Any:
@@ -222,13 +229,13 @@ class SGModel(BaseModel, metaclass=_FilterModelMetaclass):
         return loaded_models
 
     @classmethod
-    async def find_async(
+    def find_async(
         cls,
         sg: AsyncShotgun,
         filters: Sequence[list[Any] | dict[str, Any] | Filter] | Filter = (),
         order: Sequence[dict[str, str]] | None = None,
         limit: int = 0,
-    ) -> list[Self]:
+    ) -> Coroutine[Any, Any, list[Self]]:
         """Find matching entities asynchronously, including their linked models.
 
         Accepts the same filters, ordering and limit as :meth:`find`.
@@ -249,17 +256,25 @@ class SGModel(BaseModel, metaclass=_FilterModelMetaclass):
         Example:
             >>> shots = await Shot.find_async(sg, [["code", "is", "SH010"]])  # doctest: +SKIP
         """
-        raw_entities = await sg.find(
-            cls.__entity_type__,
-            _prepare_filters(filters),
-            cls._get_shotgun_field_names(),
-            order=list(order) if order else None,
-            limit=limit,
-        )
-        loader = EntityLoader(sg)
-        models = [loader.add_raw_shotgun_entity(cls, raw_entity) for raw_entity in raw_entities]
-        await loader.load_all_linked_entities_and_validate_async()
-        return models
+        caller_locals = _query_caller_locals.get()
+        if caller_locals is None:
+            caller_locals = _find_caller_locals_outside_package()
+
+        async def run_query() -> list[Self]:
+            """Query and hydrate entities using the namespace captured by the caller."""
+            raw_entities = await sg.find(
+                cls.__entity_type__,
+                _prepare_filters(filters),
+                cls._get_shotgun_field_names(),
+                order=list(order) if order else None,
+                limit=limit,
+            )
+            loader = EntityLoader(sg, caller_locals)
+            models = [loader.add_raw_shotgun_entity(cls, raw_entity) for raw_entity in raw_entities]
+            await loader.load_all_linked_entities_and_validate_async()
+            return models
+
+        return run_query()
 
     @classmethod
     def find_one(
@@ -293,12 +308,12 @@ class SGModel(BaseModel, metaclass=_FilterModelMetaclass):
         return matching_entities[0] if matching_entities else None
 
     @classmethod
-    async def find_one_async(
+    def find_one_async(
         cls,
         sg: AsyncShotgun,
         filters: Sequence[list[Any] | dict[str, Any] | Filter] | Filter = (),
         order: Sequence[dict[str, str]] | None = None,
-    ) -> Self | None:
+    ) -> Coroutine[Any, Any, Self | None]:
         """Find the first matching entity asynchronously.
 
         Args:
@@ -316,8 +331,19 @@ class SGModel(BaseModel, metaclass=_FilterModelMetaclass):
         Example:
             >>> shot = await Shot.find_one_async(sg, [["code", "is", "SH010"]])  # doctest: +SKIP
         """
-        matching_entities = await cls.find_async(sg, filters, order=order, limit=1)
-        return matching_entities[0] if matching_entities else None
+        caller_locals = _find_caller_locals_outside_package()
+
+        async def first_result() -> Self | None:
+            """Return the first result of the query, if any."""
+            token = _query_caller_locals.set(caller_locals)
+            try:
+                query = cls.find_async(sg, filters, order=order, limit=1)
+            finally:
+                _query_caller_locals.reset(token)
+            matching_entities = await query
+            return matching_entities[0] if matching_entities else None
+
+        return first_result()
 
     def create(self, sg: Shotgun) -> None:
         """Create this entity in Shotgun.
@@ -478,7 +504,9 @@ class SGModel(BaseModel, metaclass=_FilterModelMetaclass):
         return [field_name for field_name in cls.model_fields if field_name != "id"]
 
     @classmethod
-    def _get_linked_model_classes_by_field(cls) -> dict[str, list[type["SGModel"]]]:
+    def _get_linked_model_classes_by_field(
+        cls, caller_locals: dict[str, Any] | None = None
+    ) -> dict[str, list[type["SGModel"]]]:
         """Return a mapping from each entity link field name to the model classes it can link to.
 
         Example:
@@ -490,7 +518,7 @@ class SGModel(BaseModel, metaclass=_FilterModelMetaclass):
             >>> Task._get_linked_model_classes_by_field()
             {'entity': [<class 'sg_model.model.Shot'>]}
         """
-        return find_linked_model_classes_by_field(cls)
+        return find_linked_model_classes_by_field(cls, caller_locals)
 
     def _get_currently_linked_models(self) -> list["SGModel"]:
         """Return every ``SGModel`` instance that this model's link fields currently point to."""

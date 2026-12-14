@@ -82,9 +82,10 @@ class EntityLoader(Generic[ConnectionType]):
     :meth:`load_all_linked_entities_and_validate`.
     """
 
-    def __init__(self, shotgun_connection: ConnectionType) -> None:
+    def __init__(self, shotgun_connection: ConnectionType, caller_locals: dict[str, Any] | None = None) -> None:
         """Create a loader that uses ``shotgun_connection`` to query any linked entities."""
         self._shotgun_connection = shotgun_connection
+        self._caller_locals = caller_locals
         self._loaded_entities_by_class_and_id: dict[tuple[type[SGModel], int], SGModel] = {}
         """Cache of every entity this loader already knows about, keyed by ``(model_class, entity_id)``."""
         self._raw_field_values_waiting_for_validation: dict[tuple[type[SGModel], int], dict[str, Any]] = {}
@@ -211,7 +212,7 @@ class EntityLoader(Generic[ConnectionType]):
         raw_field_values: dict[str, Any],
     ) -> None:
         """Find every linked entity in ``raw_field_values`` that has not been loaded yet and add its ID to the queue."""
-        linked_model_classes_by_field = model_class._get_linked_model_classes_by_field()
+        linked_model_classes_by_field = model_class._get_linked_model_classes_by_field(self._caller_locals)
         for field_name, candidate_model_classes in linked_model_classes_by_field.items():
             for shotgun_link in extract_shotgun_link_dicts(raw_field_values.get(field_name)):
                 linked_model_class = find_matching_model_class_for_link(shotgun_link, candidate_model_classes)
@@ -277,7 +278,7 @@ class EntityLoader(Generic[ConnectionType]):
         # links never expose raw Shotgun link dictionaries to validators.
         for entity_cache_key, raw_field_values in self._raw_field_values_waiting_for_validation.items():
             model_instance = self._loaded_entities_by_class_and_id[entity_cache_key]
-            linked_model_classes_by_field = type(model_instance)._get_linked_model_classes_by_field()
+            linked_model_classes_by_field = type(model_instance)._get_linked_model_classes_by_field(self._caller_locals)
 
             field_values_with_models = {
                 field_name: self._replace_shotgun_links_with_loaded_models(

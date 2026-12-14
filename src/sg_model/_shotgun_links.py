@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import os
 import sys
-from functools import cache
 from typing import TYPE_CHECKING, Annotated, Any, ForwardRef, Literal, get_args, get_origin
 
 from sg_model.exceptions import SGModelError
@@ -24,6 +23,7 @@ if TYPE_CHECKING:
     from sg_model.model import SGModel
 
 _PACKAGE_DIR = os.path.normcase(os.path.dirname(os.path.abspath(__file__)))
+_LINKED_MODELS_CACHE: dict[type[SGModel], dict[str, list[type[SGModel]]]] = {}
 
 
 def _find_caller_locals_outside_package() -> dict[str, Any]:
@@ -49,19 +49,25 @@ def _rebuild_incomplete_model(model_class: type[SGModel], caller_locals: dict[st
         type.__setattr__(model_class, "_sg_filter_ready", True)
 
 
-@cache
-def find_linked_model_classes_by_field(model_class: type[SGModel]) -> dict[str, list[type[SGModel]]]:
+def find_linked_model_classes_by_field(
+    model_class: type[SGModel], caller_locals: dict[str, Any] | None = None
+) -> dict[str, list[type[SGModel]]]:
     """Find every field on ``model_class`` that links to one or more ``SGModel`` subclasses.
 
     The result is cached per model class so we only inspect a model's type annotations once.
 
     Args:
         model_class: The model class whose fields should be inspected.
+        caller_locals: The query caller's local namespace, if captured before scheduling.
 
     Returns:
         A dictionary mapping each link field name to the list of ``SGModel`` subclasses it can hold.
     """
-    caller_locals = _find_caller_locals_outside_package()
+    if model_class in _LINKED_MODELS_CACHE:
+        return _LINKED_MODELS_CACHE[model_class]
+
+    if caller_locals is None:
+        caller_locals = _find_caller_locals_outside_package()
     _rebuild_incomplete_model(model_class, caller_locals)
 
     # Type annotations can refer to models by string name, such as ``list["HumanUser"]``, when that model is defined
@@ -76,6 +82,7 @@ def find_linked_model_classes_by_field(model_class: type[SGModel]) -> dict[str, 
         linked_model_classes = _extract_model_classes_from_type_hint(field_info.annotation, type_lookup_namespace)
         if linked_model_classes:
             linked_model_classes_by_field[field_name] = linked_model_classes
+    _LINKED_MODELS_CACHE[model_class] = linked_model_classes_by_field
     return linked_model_classes_by_field
 
 

@@ -5,6 +5,8 @@ Shotgun and how it handles errors and replies.
 """
 
 import asyncio
+import gc
+import warnings
 from typing import Annotated, Any, Literal
 from unittest.mock import AsyncMock, Mock
 
@@ -235,6 +237,60 @@ def test_find_resolves_forward_references_for_models_defined_inside_a_function(s
 
     assert len(shots) == 1
     assert shots[0].project == LocalProject(id=10, name="Demo")
+
+
+@pytest.mark.parametrize("operation", ["find_async", "find_one_async"])
+@pytest.mark.parametrize("scheduler", ["create_task", "gather"])
+def test_scheduled_first_query_resolves_function_local_forward_references(operation: str, scheduler: str) -> None:
+    async def workflow() -> None:
+        class LocalShot(SGModel, entity_type="Shot"):
+            code: str
+            project: "LocalProject | None" = None
+
+        class LocalProject(SGModel, entity_type="Project"):
+            name: str
+            lead: "LocalUser | None" = None
+
+        class LocalUser(SGModel, entity_type="HumanUser"):
+            name: str
+
+        sg = AsyncMock(spec=AsyncShotgun)
+        sg.find.side_effect = [
+            [{"type": "Shot", "id": 1, "code": "SH010", "project": {"type": "Project", "id": 10}}],
+            [{"type": "Project", "id": 10, "name": "Demo", "lead": {"type": "HumanUser", "id": 20}}],
+            [{"type": "HumanUser", "id": 20, "name": "Artist"}],
+        ]
+
+        query = LocalShot.find_async(sg) if operation == "find_async" else LocalShot.find_one_async(sg)
+        sg.find.assert_not_called()
+        if scheduler == "create_task":
+            result = await asyncio.create_task(query)
+        else:
+            (result,) = await asyncio.gather(query)
+
+        shot = result[0] if isinstance(result, list) else result
+        assert shot is not None
+        assert isinstance(shot.project, LocalProject)
+        assert shot.project.lead == LocalUser(id=20, name="Artist")
+
+    asyncio.run(workflow())
+
+
+def test_find_one_async_does_not_start_or_create_inner_query_until_awaited() -> None:
+    class TrackedShot(SGModel, entity_type="Shot"):
+        @classmethod
+        async def find_async(cls, *args: Any, **kwargs: Any) -> list["TrackedShot"]:
+            raise AssertionError("The query should not run")
+
+    sg = AsyncMock(spec=AsyncShotgun)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", RuntimeWarning)
+        query = TrackedShot.find_one_async(sg)
+        sg.find.assert_not_called()
+        query.close()
+        gc.collect()
+
+    assert not [warning for warning in caught if "was never awaited" in str(warning.message)]
 
 
 def test_find_and_create_validate_aliased_fields_by_field_name(sg: Mock) -> None:
